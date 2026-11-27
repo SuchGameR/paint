@@ -190,6 +190,7 @@
   }
 
   function onPointerDownCapture(e) {
+    if (e.pointerType === 'mouse') active.clear();
     active.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (active.size >= 2) {
       e.preventDefault();
@@ -210,6 +211,7 @@
     active.delete(e.pointerId);
     if (active.size < 2) gesture = null;
   }
+  window.addEventListener('blur', function () { active.clear(); gesture = null; });
 
   function installGestures() {
     var el = containerEl();
@@ -717,6 +719,22 @@
             });
             postState();
             redraw();
+          }
+        } else if (data.method === 'deleteLayer' && state) {
+          if ((state.layers || []).length > 1) {
+            var delIdx = state.layers.findIndex(function (layer) { return layer.id === data.id; });
+            if (delIdx >= 0) {
+              state.layers.splice(delIdx, 1);
+              state.objects = (state.objects || []).filter(function (o) { return o && o.layerId !== data.id; });
+              if (state.activeLayerId === data.id) {
+                var fallback = state.layers[Math.max(0, delIdx - 1)] || state.layers[0];
+                state.activeLayerId = fallback ? fallback.id : null;
+              }
+              layerThumbCache.sig = '';
+              invalidateSceneCaches();
+              postState();
+              redraw();
+            }
           }
         }
         break;

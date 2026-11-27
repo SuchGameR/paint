@@ -156,23 +156,50 @@
         </div>
     </div>
 
-    <!-- APP CONTEXT MENU -->
-    <div id="app-ctx-menu" class="fixed z-[180] hidden geist-surface rounded-lg py-1 min-w-[200px] text-[12px] shadow-menu">
-        <button data-ctx="copy" class="ctx-item w-full text-left px-3 py-2 hover:bg-white/8 text-geist-200">コピー</button>
-        <button data-ctx="paste" class="ctx-item w-full text-left px-3 py-2 hover:bg-white/8 text-geist-200">貼り付け</button>
-        <button data-ctx="duplicate" class="ctx-item w-full text-left px-3 py-2 hover:bg-white/8 text-geist-200">複製</button>
-        <div class="h-px bg-white/10 my-1"></div>
-        <button data-ctx="to-raster" class="ctx-item w-full text-left px-3 py-2 hover:bg-white/8 text-geist-200">ラスターに変換</button>
-        <button data-ctx="to-vector" class="ctx-item w-full text-left px-3 py-2 hover:bg-white/8 text-geist-200">ベクターに変換</button>
-        <button data-ctx="effect-more" class="ctx-item w-full text-left px-3 py-2 hover:bg-white/8 text-geist-200">エフェクトモアを適用…</button>
-        <div class="h-px bg-white/10 my-1"></div>
-        <button data-ctx="bring-front" class="ctx-item w-full text-left px-3 py-2 hover:bg-white/8 text-geist-200">最前面へ</button>
-        <button data-ctx="bring-forward" class="ctx-item w-full text-left px-3 py-2 hover:bg-white/8 text-geist-200">前面へ</button>
-        <button data-ctx="send-backward" class="ctx-item w-full text-left px-3 py-2 hover:bg-white/8 text-geist-200">背面へ</button>
-        <button data-ctx="send-back" class="ctx-item w-full text-left px-3 py-2 hover:bg-white/8 text-geist-200">最背面へ</button>
-        <div class="h-px bg-white/10 my-1"></div>
-        <button data-ctx="export-region" class="ctx-item w-full text-left px-3 py-2 hover:bg-white/8 text-geist-200">範囲を書き出し…</button>
-        <button data-ctx="delete" class="ctx-item w-full text-left px-3 py-2 hover:bg-white/8 text-rose-400">削除</button>
+    <!-- APP CONTEXT MENU — カテゴリ別ショートカットメニュー (menu-dd 風) -->
+    <div id="app-ctx-menu" class="ctx-dropdown fixed z-[180] hidden" style="min-width:220px;">
+        <!-- 編集 -->
+        <div class="ctx-category">
+            <span class="ctx-category-label">編集</span>
+            <button data-ctx="copy"><i class="fa-regular fa-copy ctx-icon"></i>コピー<kbd>Ctrl+C</kbd></button>
+            <button data-ctx="paste"><i class="fa-regular fa-clipboard ctx-icon"></i>貼り付け<kbd>Ctrl+V</kbd></button>
+            <button data-ctx="duplicate"><i class="fa-regular fa-clone ctx-icon"></i>複製<kbd>Ctrl+D</kbd></button>
+        </div>
+        <div class="ctx-sep"></div>
+        <!-- オブジェクト操作 -->
+        <div class="ctx-category" data-ctx-needs="selection">
+            <span class="ctx-category-label">オブジェクト</span>
+            <button data-ctx="group" data-ctx-needs="multi"><i class="fa-solid fa-object-group ctx-icon"></i>グループ化<kbd>Ctrl+G</kbd></button>
+            <button data-ctx="ungroup" data-ctx-needs="group"><i class="fa-solid fa-object-ungroup ctx-icon"></i>グループ解除<kbd>Ctrl+Shift+G</kbd></button>
+            <button data-ctx="bring-front"><i class="fa-solid fa-layer-group ctx-icon"></i>最前面へ</button>
+            <button data-ctx="bring-forward"><i class="fa-solid fa-angle-up ctx-icon"></i>前面へ</button>
+            <button data-ctx="send-backward"><i class="fa-solid fa-angle-down ctx-icon"></i>背面へ</button>
+            <button data-ctx="send-back"><i class="fa-solid fa-layer-group fa-flip-vertical ctx-icon"></i>最背面へ</button>
+        </div>
+        <div class="ctx-sep" data-ctx-needs="selection"></div>
+        <!-- 変換 -->
+        <div class="ctx-category" data-ctx-needs="selection">
+            <span class="ctx-category-label">変換</span>
+            <button data-ctx="to-raster"><i class="fa-solid fa-image ctx-icon"></i>ラスターに変換</button>
+            <button data-ctx="to-vector"><i class="fa-solid fa-bezier-curve ctx-icon"></i>ベクターに変換</button>
+        </div>
+        <div class="ctx-sep" data-ctx-needs="selection"></div>
+        <!-- 効果 -->
+        <div class="ctx-category" data-ctx-needs="selection">
+            <span class="ctx-category-label">効果</span>
+            <button data-ctx="effect-more"><i class="fa-solid fa-wand-magic-sparkles ctx-icon"></i>エフェクトモア…</button>
+        </div>
+        <div class="ctx-sep"></div>
+        <!-- 書き出し -->
+        <div class="ctx-category">
+            <span class="ctx-category-label">書き出し</span>
+            <button data-ctx="export-region"><i class="fa-solid fa-crop ctx-icon"></i>範囲を書き出し…</button>
+        </div>
+        <div class="ctx-sep" data-ctx-needs="selection"></div>
+        <!-- 危険操作 -->
+        <div class="ctx-category" data-ctx-needs="selection">
+            <button data-ctx="delete" class="ctx-danger"><i class="fa-regular fa-trash-can ctx-icon"></i>削除<kbd>Del</kbd></button>
+        </div>
     </div>
 
 

@@ -116,10 +116,27 @@
 
         function drawPaintLayer(targetCtx, viewport) {
             const chunks = ensurePaintLayer();
-            if (!viewport || !chunks.size) {
-                if (!viewport) chunks.forEach((tile, key) => {
-                    const [cx, cy] = key.split(',').map(Number);
+            if (!chunks.size) return;
+            const drawTile = (tile, cx, cy) => {
+                if (targetCtx === ctx) {
+                    // Snap tile edges to device pixels when rendering directly onto screen canvas to eliminate chunk seams
+                    const dpr = state.dpr || 1;
+                    const x0 = Math.round((cx * PAINT_CHUNK_SIZE * state.zoom + state.panX) * dpr);
+                    const y0 = Math.round((cy * PAINT_CHUNK_SIZE * state.zoom + state.panY) * dpr);
+                    const x1 = Math.round(((cx + 1) * PAINT_CHUNK_SIZE * state.zoom + state.panX) * dpr);
+                    const y1 = Math.round(((cy + 1) * PAINT_CHUNK_SIZE * state.zoom + state.panY) * dpr);
+                    targetCtx.save();
+                    targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+                    targetCtx.drawImage(tile.canvas, 0, 0, PAINT_CHUNK_SIZE, PAINT_CHUNK_SIZE, x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
+                    targetCtx.restore();
+                } else {
                     targetCtx.drawImage(tile.canvas, cx * PAINT_CHUNK_SIZE, cy * PAINT_CHUNK_SIZE);
+                }
+            };
+            if (!viewport) {
+                chunks.forEach((tile, key) => {
+                    const [cx, cy] = key.split(',').map(Number);
+                    drawTile(tile, cx, cy);
                 });
                 return;
             }
@@ -134,7 +151,7 @@
                     const x = cx * PAINT_CHUNK_SIZE;
                     const y = cy * PAINT_CHUNK_SIZE;
                     if (boundsIntersect({ x, y, w: PAINT_CHUNK_SIZE, h: PAINT_CHUNK_SIZE }, viewport)) {
-                        targetCtx.drawImage(tile.canvas, x, y);
+                        drawTile(tile, cx, cy);
                     }
                 });
                 return;
@@ -143,7 +160,7 @@
                 for (let cx = minCX; cx <= maxCX; cx++) {
                     const tile = chunks.get(`${cx},${cy}`);
                     if (tile) {
-                        targetCtx.drawImage(tile.canvas, cx * PAINT_CHUNK_SIZE, cy * PAINT_CHUNK_SIZE);
+                        drawTile(tile, cx, cy);
                     }
                 }
             }
@@ -544,13 +561,32 @@
             const layer = state.layers.find(l => l.id === layerId);
             return !!(layer && layer.locked);
         }
+        function getRotatedBounds(obj) {
+            const b = getBounds(obj);
+            if (!b) return null;
+            const rot = obj.rotation || 0;
+            if (!rot) return b;
+            const c = objectPivot(obj, b);
+            const corners = [
+                rotateAroundPoint(b.x, b.y, c.x, c.y, rot),
+                rotateAroundPoint(b.x + b.w, b.y, c.x, c.y, rot),
+                rotateAroundPoint(b.x + b.w, b.y + b.h, c.x, c.y, rot),
+                rotateAroundPoint(b.x, b.y + b.h, c.x, c.y, rot)
+            ];
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            corners.forEach(p => {
+                if (p.x < minX) minX = p.x; if (p.y < minY) minY = p.y;
+                if (p.x > maxX) maxX = p.x; if (p.y > maxY) maxY = p.y;
+            });
+            return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+        }
         function drawObject(obj) {
             if (!obj) return;
             const layer = state.layers.find(l => l.id === obj.layerId);
             if (layer && !layer.visible) return;
             // viewport culling (skip offscreen unless selected)
             if (!state.selectedIds.has(obj.id)) {
-                const b = getBounds(obj);
+                const b = obj.rotation ? getRotatedBounds(obj) : getBounds(obj);
                 const vp = state._vp || worldViewport();
                 if (b && !boundsIntersect(b, vp)) return;
             }
@@ -999,6 +1035,11 @@ return null;
                 }
                 return obj.children.some(ch => hitTest(ch, x, y));
             }
+            if (obj.rotation) {
+                const local = worldToObjectLocal(obj, x, y, getBounds(obj));
+                x = local.x;
+                y = local.y;
+            }
             if (obj.type === 'path' && obj.points) {
                 if (obj.fill && obj.closed && pointInPoly(obj.points, x, y)) return true;
                 return nearPolyEdge(obj.points, x, y, obj.closed);
@@ -1054,7 +1095,7 @@ return null;
             const before = state.objects.length;
             state.objects = state.objects.filter(obj => {
                 const layer = state.layers.find(l => l.id === obj.layerId);
-                if (layer && !layer.visible) return true;
+                if ((layer && !layer.visible) || isLayerLocked(obj.layerId)) return true;
                 return !hitTest(obj, wx, wy);
             });
             return state.objects.length !== before;
@@ -1074,7 +1115,7 @@ return null;
             }).map(entry => entry.obj);
             objects.forEach(obj => {
                 const layer = state.layers.find(l => l.id === obj.layerId);
-                if (layer && !layer.visible) {
+                if ((layer && !layer.visible) || isLayerLocked(obj.layerId)) {
                     next.push(obj);
                     return;
                 }
@@ -1146,7 +1187,7 @@ return null;
             if (!ensurePaintLayer().size) return false;
             const width = pressureWidth(state.strokeWidth || 20, pressure != null ? pressure : 1);
             const r = Math.max(0.5, width / 2);
-            const padding = r + 2;
+            const padding = r + 8;
             const minX = Math.min(wx, last ? last.x : wx) - padding;
             const minY = Math.min(wy, last ? last.y : wy) - padding;
             const maxX = Math.max(wx, last ? last.x : wx) + padding;
@@ -1197,7 +1238,7 @@ return null;
             const lastWidth = last && last.w ? last.w : width;
             const r = Math.max(0.5, width / 2);
             const preset = state.paintPreset || 'pen';
-            const padding = Math.max(r, lastWidth / 2) + 2;
+            const padding = Math.max(r, lastWidth / 2) + 8;
             const minX = Math.min(wx, last ? last.x : wx) - padding;
             const minY = Math.min(wy, last ? last.y : wy) - padding;
             const maxX = Math.max(wx, last ? last.x : wx) + padding;
@@ -1206,6 +1247,32 @@ return null;
             const minCY = Math.floor(minY / PAINT_CHUNK_SIZE);
             const maxCX = Math.floor(maxX / PAINT_CHUNK_SIZE);
             const maxCY = Math.floor(maxY / PAINT_CHUNK_SIZE);
+
+            // Precompute stamps/spray dots once outside chunk loop so chunk boundaries match identically
+            let precomputedStamps = null;
+            if (last && (preset === 'airbrush' || preset === 'watercolor' || preset === 'spray' || preset === 'pixel')) {
+                precomputedStamps = [];
+                const dist = Math.hypot(wx - last.x, wy - last.y);
+                const stepLen = preset === 'pixel' ? Math.max(1, Math.round(width) * 0.5) : Math.max(r * 0.55, 1);
+                const steps = Math.max(1, Math.ceil(dist / stepLen));
+                for (let i = 1; i <= steps; i++) {
+                    const t = i / steps;
+                    const x = last.x + (wx - last.x) * t;
+                    const y = last.y + (wy - last.y) * t;
+                    const wAt = lastWidth + (width - lastWidth) * t;
+                    const rAt = Math.max(0.5, wAt / 2);
+                    if (preset === 'spray') {
+                        const dots = Math.max(3, Math.round(rAt * 0.9));
+                        for (let d = 0; d < dots; d++) {
+                            const ang = Math.random() * Math.PI * 2;
+                            const rad = Math.sqrt(Math.random()) * rAt;
+                            precomputedStamps.push({ x: x + Math.cos(ang) * rad, y: y + Math.sin(ang) * rad, r: 1.2 });
+                        }
+                    } else {
+                        precomputedStamps.push({ x, y, r: rAt, w: wAt });
+                    }
+                }
+            }
 
             for (let cy = minCY; cy <= maxCY; cy++) {
                 for (let cx = minCX; cx <= maxCX; cx++) {
@@ -1220,36 +1287,31 @@ return null;
                     pctx.globalAlpha = state.opacity * (PRESET_ALPHA[preset] != null ? PRESET_ALPHA[preset] : 1);
 
                     if (last) {
-                        pctx.lineWidth = Math.max(0.5, (width + lastWidth) / 2);
-                        if (preset === 'airbrush' || preset === 'watercolor' || preset === 'spray') {
-                            const dist = Math.hypot(wx - last.x, wy - last.y);
-                            const steps = Math.max(1, Math.ceil(dist / Math.max(r * 0.7, 1)));
-                            for (let i = 0; i <= steps; i++) {
-                                const t = i / steps;
-                                const x = last.x + (wx - last.x) * t;
-                                const y = last.y + (wy - last.y) * t;
-                                if (preset === 'spray') {
-                                    const dots = Math.max(3, Math.round(r * 0.9));
-                                    for (let d = 0; d < dots; d++) {
-                                        const ang = Math.random() * Math.PI * 2;
-                                        const rad = Math.sqrt(Math.random()) * r;
-                                        pctx.globalAlpha = state.opacity * 0.35;
-                                        pctx.fillRect(x + Math.cos(ang) * rad, y + Math.sin(ang) * rad, 1.2, 1.2);
-                                    }
-                                    continue;
-                                }
-                                const g = pctx.createRadialGradient(x, y, 0, x, y, r);
+                        if (preset === 'spray' && precomputedStamps) {
+                            pctx.globalAlpha = state.opacity * 0.35;
+                            for (let s = 0; s < precomputedStamps.length; s++) {
+                                const pt = precomputedStamps[s];
+                                pctx.fillRect(pt.x, pt.y, pt.r, pt.r);
+                            }
+                        } else if ((preset === 'airbrush' || preset === 'watercolor') && precomputedStamps) {
+                            for (let s = 0; s < precomputedStamps.length; s++) {
+                                const pt = precomputedStamps[s];
+                                const g = pctx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, pt.r);
                                 g.addColorStop(0, state.color);
                                 g.addColorStop(1, 'rgba(0,0,0,0)');
                                 pctx.fillStyle = g;
                                 pctx.beginPath();
-                                pctx.arc(x, y, r, 0, Math.PI * 2);
+                                pctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
                                 pctx.fill();
                             }
-                        } else if (preset === 'pixel') {
-                            const step = Math.max(1, Math.round(width));
-                            pctx.fillRect(Math.round(wx / step) * step - step / 2, Math.round(wy / step) * step - step / 2, step, step);
+                        } else if (preset === 'pixel' && precomputedStamps) {
+                            for (let s = 0; s < precomputedStamps.length; s++) {
+                                const pt = precomputedStamps[s];
+                                const step = Math.max(1, Math.round(pt.w));
+                                pctx.fillRect(Math.round(pt.x / step) * step - step / 2, Math.round(pt.y / step) * step - step / 2, step, step);
+                            }
                         } else {
+                            pctx.lineWidth = Math.max(0.5, (width + lastWidth) / 2);
                             pctx.beginPath();
                             pctx.moveTo(last.x, last.y);
                             pctx.lineTo(wx, wy);
@@ -1320,34 +1382,34 @@ return null;
             }
 
             if (preset === 'airbrush' || preset === 'watercolor' || preset === 'spray' || (hard < 0.95 && preset !== 'pen')) {
-                // soft stamp along path
+                // soft stamp along path with continuous per-segment interpolation
                 const spacing = Math.max(w * 0.25, 1.5);
-                let dist = 0;
-                let prev = pts[0];
+                const stampAt = (x, y, p) => {
+                    const r = pressureWidth(w, p) / 2;
+                    const g = ctx.createRadialGradient(x, y, r * hard * 0.3, x, y, r);
+                    const a = preset === 'watercolor' ? 0.12 : (preset === 'airbrush' ? 0.18 : preset === 'spray' ? 0.12 : 0.35);
+                    g.addColorStop(0, ctx.strokeStyle);
+                    const prevA = ctx.globalAlpha;
+                    ctx.globalAlpha = prevA * a * (obj.opacity != null ? obj.opacity : 1);
+                    g.addColorStop(1, 'rgba(0,0,0,0)');
+                    ctx.fillStyle = g;
+                    ctx.beginPath();
+                    ctx.arc(x, y, r, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.globalAlpha = prevA;
+                };
+                stampAt(pts[0].x, pts[0].y, pts[0].p != null ? pts[0].p : 1);
                 for (let i = 1; i < pts.length; i++) {
-                    const dx = pts[i].x - prev.x, dy = pts[i].y - prev.y;
-                    const len = Math.hypot(dx, dy) || 0.001;
-                    dist += len;
-                    while (dist >= spacing) {
-                        const t = 1 - (dist - spacing) / len;
-                        const x = prev.x + dx * t, y = prev.y + dy * t;
-                        const stepPressure = pts[i].p != null ? pts[i].p : 1;
-                        const r = pressureWidth(w, stepPressure) / 2;
-                        const g = ctx.createRadialGradient(x, y, r * hard * 0.3, x, y, r);
-                        const a = preset === 'watercolor' ? 0.12 : (preset === 'airbrush' ? 0.18 : preset === 'spray' ? 0.12 : 0.35);
-                        g.addColorStop(0, ctx.strokeStyle);
-                        // approximate alpha via globalAlpha
-                        const prevA = ctx.globalAlpha;
-                        ctx.globalAlpha = prevA * a * (obj.opacity != null ? obj.opacity : 1);
-                        g.addColorStop(1, 'rgba(0,0,0,0)');
-                        ctx.fillStyle = g;
-                        ctx.beginPath();
-                        ctx.arc(x, y, r, 0, Math.PI * 2);
-                        ctx.fill();
-                        ctx.globalAlpha = prevA;
-                        dist -= spacing;
+                    const aPt = pts[i - 1], bPt = pts[i];
+                    const dx = bPt.x - aPt.x, dy = bPt.y - aPt.y;
+                    const len = Math.hypot(dx, dy);
+                    const steps = Math.max(1, Math.ceil(len / spacing));
+                    const p0 = aPt.p != null ? aPt.p : 1;
+                    const p1 = bPt.p != null ? bPt.p : p0;
+                    for (let s = 1; s <= steps; s++) {
+                        const t = s / steps;
+                        stampAt(aPt.x + dx * t, aPt.y + dy * t, p0 + (p1 - p0) * t);
                     }
-                    prev = pts[i];
                 }
                 return;
             }
@@ -4872,14 +4934,37 @@ return null;
 
 
 
-        // Disable browser context menu — app menu only
+        // Disable browser context menu — app context dropdown
+        function updateCtxMenuVisibility() {
+            const menu = document.getElementById('app-ctx-menu');
+            if (!menu) return;
+            const sel = selectedObjects();
+            const hasSel = sel.length > 0;
+            const hasMulti = sel.length > 1;
+            const hasGroup = sel.some(o => o.type === 'group');
+            // Show/hide categories and separators based on selection
+            menu.querySelectorAll('[data-ctx-needs]').forEach(el => {
+                const need = el.dataset.ctxNeeds;
+                let show = true;
+                if (need === 'selection') show = hasSel;
+                else if (need === 'multi') show = hasMulti;
+                else if (need === 'group') show = hasGroup;
+                el.classList.toggle('ctx-hidden', !show);
+            });
+            // Disable copy/duplicate when nothing selected
+            menu.querySelectorAll('[data-ctx="copy"],[data-ctx="duplicate"]').forEach(b => {
+                b.disabled = !hasSel;
+            });
+        }
+
         window.addEventListener('contextmenu', (e) => {
             e.preventDefault();
             if (state._quickSwapSuppressCtx || state._quickSwap) return;
             const menu = document.getElementById('app-ctx-menu');
             if (!menu) return;
-            menu.style.left = Math.min(e.clientX, window.innerWidth - 220) + 'px';
-            menu.style.top = Math.min(e.clientY, window.innerHeight - 320) + 'px';
+            updateCtxMenuVisibility();
+            menu.style.left = Math.min(e.clientX, window.innerWidth - 240) + 'px';
+            menu.style.top = Math.min(e.clientY, window.innerHeight - 400) + 'px';
             menu.classList.remove('hidden');
             state._ctxWorld = screenToWorld(e.clientX, e.clientY);
         });
@@ -5072,6 +5157,9 @@ return null;
             if (layer && layer.visible === false) return;
             if (obj.type === 'group' && Array.isArray(obj.children)) {
                 target.save();
+                if (obj.opacity != null && obj.opacity < 1) {
+                    target.globalAlpha *= obj.opacity;
+                }
                 if (obj.rotation) {
                     const bounds = getBounds(obj);
                     if (bounds) {
@@ -5490,12 +5578,16 @@ return null;
             btn.onclick = () => {
                 const act = btn.dataset.ctx;
                 hideCtx();
-                if (act === 'export-region') openExportRegion();
+                if (act === 'copy') copySelection();
+                else if (act === 'paste') pasteClipboard();
+                else if (act === 'export-region') openExportRegion();
                 else if (act === 'delete' && state.selectedIds.size) document.getElementById('btn-delete-selected').click();
                 else if (act === 'bring-front') selectedObjects().forEach(o => reorderObject(o.id, 'front'));
                 else if (act === 'bring-forward') selectedObjects().forEach(o => reorderObject(o.id, 'forward'));
                 else if (act === 'send-backward') selectedObjects().forEach(o => reorderObject(o.id, 'backward'));
                 else if (act === 'send-back') selectedObjects().forEach(o => reorderObject(o.id, 'back'));
+                else if (act === 'group') groupSelection();
+                else if (act === 'ungroup') ungroupSelection();
                 else if (act === 'to-raster') {
                     try { selectionToRasterFixed(); } catch (e) { console.error(e); alert('変換に失敗: ' + e.message); }
                 }
@@ -5821,7 +5913,7 @@ return null;
             const targets = selectedObjects();
             if (!targets.length) { alert('オブジェクトを選択してください'); return; }
             const union = targets.reduce((acc, o) => {
-                const b = getBounds(o);
+                const b = getRotatedBounds(o) || getBounds(o);
                 if (!b) return acc;
                 if (!acc) return { ...b };
                 const x = Math.min(acc.x, b.x), y = Math.min(acc.y, b.y);
@@ -5983,20 +6075,59 @@ return null;
             state.selectedIds = new Set([g.id]);
             render(); updateSelectionUI(); renderLayerList();
         }
+        function bakeGroupTransformToChild(child, parentPivot, parentRot, parentOpacity) {
+            if (!child) return;
+            if (parentRot) {
+                const cb = getBounds(child);
+                if (cb) {
+                    const childPivot = objectPivot(child, cb);
+                    const nextPivot = rotateAroundPoint(childPivot.x, childPivot.y, parentPivot.x, parentPivot.y, parentRot);
+                    const dx = nextPivot.x - childPivot.x;
+                    const dy = nextPivot.y - childPivot.y;
+                    if (dx || dy) translateGeometry(child, dx, dy);
+                }
+                if (child.pivotX != null || child.pivotY != null) {
+                    const rp = rotateAroundPoint(
+                        child.pivotX != null ? child.pivotX : (cb ? cb.x + cb.w / 2 : 0),
+                        child.pivotY != null ? child.pivotY : (cb ? cb.y + cb.h / 2 : 0),
+                        parentPivot.x,
+                        parentPivot.y,
+                        parentRot
+                    );
+                    child.pivotX = rp.x;
+                    child.pivotY = rp.y;
+                }
+                child.rotation = ((child.rotation || 0) + parentRot) % 360;
+            }
+            if (parentOpacity != null && parentOpacity < 1) {
+                child.opacity = (child.opacity != null ? child.opacity : 1) * parentOpacity;
+            }
+        }
+
         function ungroupSelection() {
             const targets = selectedObjects().filter(o => o.type === 'group');
             if (!targets.length) return;
             pushHistory();
+            const restoredIds = new Set();
             targets.forEach(g => {
                 const i = state.objects.findIndex(o => o.id === g.id);
                 if (i < 0) return;
+                const gb = getBounds(g);
+                const parentPivot = objectPivot(g, gb);
+                const parentRot = g.rotation || 0;
+                const parentOpacity = g.opacity != null ? g.opacity : 1;
                 state.objects.splice(i, 1);
-                (g.children || []).forEach(ch => {
-                    ch.id = uid();
-                    state.objects.splice(i, 0, ch);
+                const kids = (g.children || []).map(ch => {
+                    const c = JSON.parse(JSON.stringify(ch));
+                    c.id = uid();
+                    c.layerId = g.layerId || c.layerId;
+                    bakeGroupTransformToChild(c, parentPivot, parentRot, parentOpacity);
+                    restoredIds.add(c.id);
+                    return c;
                 });
+                state.objects.splice(i, 0, ...kids);
             });
-            state.selectedIds.clear();
+            state.selectedIds = restoredIds;
             invalidateScene();
             invalidateObjectIndex();
             render(); updateSelectionUI(); renderLayerList();
@@ -6008,7 +6139,12 @@ return null;
         const _drawObject = drawObject;
         drawObject = function(obj) {
             if (obj && obj.type === 'group' && obj.children) {
+                const layer = state.layers.find(l => l.id === obj.layerId);
+                if (layer && !layer.visible) return;
                 ctx.save();
+                if (obj.opacity != null && obj.opacity < 1) {
+                    ctx.globalAlpha *= obj.opacity;
+                }
                 if (obj.rotation) {
                     const b = getBounds(obj);
                     const cx = obj.pivotX != null ? obj.pivotX : b.x + b.w/2;
@@ -6017,7 +6153,7 @@ return null;
                     ctx.rotate((obj.rotation * Math.PI)/180);
                     ctx.translate(-cx, -cy);
                 }
-                obj.children.forEach(ch => _drawObject(ch));
+                obj.children.forEach(ch => drawObject(ch));
                 ctx.restore();
                 return;
             }
@@ -7106,10 +7242,6 @@ return null;
             };
         });
 
-        // context menu action
-        document.querySelectorAll('#app-ctx-menu [data-ctx="effect-more"]').forEach(btn => {
-            btn.onclick = () => openEffectMore();
-        });
 
         // also when data-ctx handler runs - extend existing generic handler
         // patch into existing ctx clicks if they use switch on data-ctx
@@ -7267,8 +7399,8 @@ return null;
         // ========== RASTER PERF: throttle render during paint ==========
         state._paintDirty = false;
         const _stampPaintBrush = stampPaintBrush;
-        stampPaintBrush = function(wx, wy, last) {
-            _stampPaintBrush(wx, wy, last);
+        stampPaintBrush = function(wx, wy, last, pressure) {
+            _stampPaintBrush(wx, wy, last, pressure);
             state._paintDirty = true;
             if (!state._paintRaf) {
                 state._paintRaf = requestAnimationFrame(() => {
@@ -7335,19 +7467,26 @@ return null;
             const groups = state.objects.filter(o => state.selectedIds.has(o.id) && o.type === 'group');
             if (!groups.length) { alert('グループを選択してください'); return; }
             pushHistory();
+            const restoredIds = new Set();
             groups.forEach(g => {
                 const i = state.objects.findIndex(o => o.id === g.id);
                 if (i < 0) return;
+                const gb = getBounds(g);
+                const parentPivot = objectPivot(g, gb);
+                const parentRot = g.rotation || 0;
+                const parentOpacity = g.opacity != null ? g.opacity : 1;
                 state.objects.splice(i, 1);
                 const kids = (g.children || []).map(ch => {
                     const c = JSON.parse(JSON.stringify(ch));
                     c.id = uid();
                     c.layerId = g.layerId || c.layerId;
+                    bakeGroupTransformToChild(c, parentPivot, parentRot, parentOpacity);
+                    restoredIds.add(c.id);
                     return c;
                 });
                 state.objects.splice(i, 0, ...kids);
             });
-            state.selectedIds.clear();
+            state.selectedIds = restoredIds;
             invalidateScene();
             invalidateObjectIndex();
             render();

@@ -778,6 +778,60 @@
             border: 1px solid #303731;
             border-radius: 9px;
             background: #171b18;
+        }
+
+        .vp-color-details {
+            margin-top: 8px;
+            border-top: 1px solid #242b25;
+            padding-top: 6px;
+        }
+
+        .vp-color-details > summary {
+            list-style: none;
+            cursor: pointer;
+            font-size: 10px;
+            color: #8b958d;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            user-select: none;
+            padding: 2px 0;
+        }
+
+        .vp-color-details > summary::-webkit-details-marker {
+            display: none;
+        }
+
+        .vp-color-details > summary::after {
+            content: '▸';
+            font-size: 10px;
+            transition: transform .15s;
+        }
+
+        .vp-color-details[open] > summary::after {
+            transform: rotate(90deg);
+        }
+
+        .vp-color-subhead {
+            margin: 8px 0 4px;
+            font-size: 10px;
+            color: #8b958d;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .vp-recent-colors {
+            display: grid;
+            grid-template-columns: repeat(6, 1fr);
+            gap: 5px;
+        }
+
+        .vp-recent-colors .recent-color {
+            width: 100%;
+            height: 18px;
+            border-radius: 5px;
+        }
             box-shadow: 0 10px 24px #0009;
         }
 
@@ -2131,7 +2185,7 @@
         </header>
     <main>
         <aside class="properties" id="properties">
-            <section class="tool-preview-section" id="tool-preview-section" aria-label="ツールプレビュー">
+            <section class="tool-preview-section" id="tool-preview-section" aria-label="ツールプレビュー" hidden>
                 <div class="tool-preview-heading">
                     <h2 class="tool-preview-title">プレビュー</h2>
                     <div class="tool-preview-actions">
@@ -2166,7 +2220,11 @@
                 </div>
                 <div class="current-color" aria-live="polite">
                     <button class="current-color-sample" id="current-color-toggle" type="button" aria-label="カラーコードの表示形式を追加" title="カラーコードの表示形式"></button>
-                    <details class="color-format-menu" id="color-format-menu">
+                    <output class="color-code-value" data-color-value="hex" style="font-size:11px;font-family:monospace;color:#cdd4cf">#FF6600</output>
+                    <button class="color-copy" type="button" data-copy-format="hex" aria-label="HEXをコピー" title="HEXをコピー" style="margin-left:auto">
+                        <i class="tool-icon" data-lucide="copy" aria-hidden="true"></i>
+                    </button>
+                    <details class="color-format-menu" id="color-format-menu" style="margin-left:0">
                         <summary class="color-format-trigger" aria-label="表示するカラーコードを選択" title="表示形式を追加">
                             <i class="tool-icon" data-lucide="plus" aria-hidden="true"></i>
                         </summary>
@@ -2177,60 +2235,73 @@
                         </div>
                     </details>
                 </div>
-                <div class="color-code-list" id="color-code-list">
-                    <div class="color-code-row" data-color-format="hex">
-                        <span class="color-code-label">HEX</span><output class="color-code-value" data-color-value="hex">#FF6600</output>
-                        <button class="color-copy" type="button" data-copy-format="hex" aria-label="HEXをコピー" title="コピー">
-                            <i class="tool-icon" data-lucide="copy" aria-hidden="true"></i>
-                        </button>
-                    </div>
-                    <div class="color-code-row" data-color-format="rgb">
-                        <span class="color-code-label">RGB</span><output class="color-code-value" data-color-value="rgb">rgb(255, 102, 0)</output>
-                        <button class="color-copy" type="button" data-copy-format="rgb" aria-label="RGBをコピー" title="コピー">
-                            <i class="tool-icon" data-lucide="copy" aria-hidden="true"></i>
-                        </button>
-                    </div>
-                    <div class="color-code-row" data-color-format="cmyk">
-                        <span class="color-code-label">CMYK</span><output class="color-code-value" data-color-value="cmyk">0%, 60%, 100%, 0%</output>
-                        <button class="color-copy" type="button" data-copy-format="cmyk" aria-label="CMYKをコピー" title="コピー">
-                            <i class="tool-icon" data-lucide="copy" aria-hidden="true"></i>
-                        </button>
-                    </div>
-                    <div class="color-code-row" data-color-format="hsl" hidden>
-                        <span class="color-code-label">HSL</span><output class="color-code-value" data-color-value="hsl"></output>
-                        <button class="color-copy" type="button" data-copy-format="hsl" aria-label="HSLをコピー" title="コピー">
-                            <i class="tool-icon" data-lucide="copy" aria-hidden="true"></i>
-                        </button>
-                    </div>
-                    <div class="color-code-row" data-color-format="hsb" hidden>
-                        <span class="color-code-label">HSB</span><output class="color-code-value" data-color-value="hsb"></output>
-                        <button class="color-copy" type="button" data-copy-format="hsb" aria-label="HSBをコピー" title="コピー">
-                            <i class="tool-icon" data-lucide="copy" aria-hidden="true"></i>
-                        </button>
-                    </div>
-                    <div class="color-code-row" data-color-format="oklch" hidden>
-                        <span class="color-code-label">OKLCH</span><output class="color-code-value" data-color-value="oklch"></output>
-                        <button class="color-copy" type="button" data-copy-format="oklch" aria-label="OKLCHをコピー" title="コピー">
-                            <i class="tool-icon" data-lucide="copy" aria-hidden="true"></i>
-                        </button>
-                    </div>
+                <div class="vp-color-subhead"><span>スウォッチ</span></div>
+                <div class="swatch-grid" id="swatch-grid" role="group" aria-label="色見本">
+                    <button class="swatch" type="button" style="--swatch-color: #111827" data-color="#111827" aria-label="濃紺" aria-pressed="false"></button>
+                    <button class="swatch" type="button" style="--swatch-color: #ffffff" data-color="#ffffff" aria-label="白" aria-pressed="false"></button>
+                    <button class="swatch" type="button" style="--swatch-color: #ef4444" data-color="#ef4444" aria-label="赤" aria-pressed="false"></button>
+                    <button class="swatch" type="button" style="--swatch-color: #f97316" data-color="#f97316" aria-label="オレンジ" aria-pressed="false"></button>
+                    <button class="swatch" type="button" style="--swatch-color: #facc15" data-color="#facc15" aria-label="黄色" aria-pressed="false"></button>
+                    <button class="swatch" type="button" style="--swatch-color: #22c55e" data-color="#22c55e" aria-label="緑" aria-pressed="false"></button>
+                    <button class="swatch" type="button" style="--swatch-color: #06b6d4" data-color="#06b6d4" aria-label="シアン" aria-pressed="false"></button>
+                    <button class="swatch" type="button" style="--swatch-color: #3b82f6" data-color="#3b82f6" aria-label="青" aria-pressed="false"></button>
+                    <button class="swatch" type="button" style="--swatch-color: #8b5cf6" data-color="#8b5cf6" aria-label="紫" aria-pressed="false"></button>
+                    <button class="swatch" type="button" style="--swatch-color: #ec4899" data-color="#ec4899" aria-label="ピンク" aria-pressed="false"></button>
+                    <button class="swatch" type="button" style="--swatch-color: #a16207" data-color="#a16207" aria-label="茶色" aria-pressed="false"></button>
+                    <button class="swatch" type="button" style="--swatch-color: #9ca3af" data-color="#9ca3af" aria-label="グレー" aria-pressed="false"></button>
                 </div>
+                <div class="vp-color-subhead"><span>最近使った色</span></div>
+                <div class="vp-recent-colors" id="vp-recent-colors" aria-label="最近使った色">
+                    <button class="recent-color" type="button" style="--recent-color: #ff6600" data-color="#ff6600" aria-label="#FF6600"></button>
+                    <button class="recent-color" type="button" style="--recent-color: #22c55e" data-color="#22c55e" aria-label="#22C55E"></button>
+                    <button class="recent-color" type="button" style="--recent-color: #3b82f6" data-color="#3b82f6" aria-label="#3B82F6"></button>
+                    <button class="recent-color" type="button" style="--recent-color: #ef4444" data-color="#ef4444" aria-label="#EF4444"></button>
+                    <button class="recent-color" type="button" style="--recent-color: #111827" data-color="#111827" aria-label="#111827"></button>
+                    <button class="recent-color" type="button" style="--recent-color: #ffffff" data-color="#ffffff" aria-label="#FFFFFF"></button>
+                </div>
+                <details class="vp-color-details">
+                    <summary>RGB / CMYK</summary>
+                    <div class="color-code-list" id="color-code-list">
+                        <div class="color-code-row" data-color-format="rgb">
+                            <span class="color-code-label">RGB</span><output class="color-code-value" data-color-value="rgb">rgb(255, 102, 0)</output>
+                            <button class="color-copy" type="button" data-copy-format="rgb" aria-label="RGBをコピー" title="コピー">
+                                <i class="tool-icon" data-lucide="copy" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                        <div class="color-code-row" data-color-format="cmyk">
+                            <span class="color-code-label">CMYK</span><output class="color-code-value" data-color-value="cmyk">0%, 60%, 100%, 0%</output>
+                            <button class="color-copy" type="button" data-copy-format="cmyk" aria-label="CMYKをコピー" title="コピー">
+                                <i class="tool-icon" data-lucide="copy" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                        <div class="color-code-row" data-color-format="hsl" hidden>
+                            <span class="color-code-label">HSL</span><output class="color-code-value" data-color-value="hsl"></output>
+                            <button class="color-copy" type="button" data-copy-format="hsl" aria-label="HSLをコピー" title="コピー">
+                                <i class="tool-icon" data-lucide="copy" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                        <div class="color-code-row" data-color-format="hsb" hidden>
+                            <span class="color-code-label">HSB</span><output class="color-code-value" data-color-value="hsb"></output>
+                            <button class="color-copy" type="button" data-copy-format="hsb" aria-label="HSBをコピー" title="コピー">
+                                <i class="tool-icon" data-lucide="copy" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                        <div class="color-code-row" data-color-format="oklch" hidden>
+                            <span class="color-code-label">OKLCH</span><output class="color-code-value" data-color-value="oklch"></output>
+                            <button class="color-copy" type="button" data-copy-format="oklch" aria-label="OKLCHをコピー" title="コピー">
+                                <i class="tool-icon" data-lucide="copy" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                    </div>
+                </details>
                 <output class="copy-status" id="copy-status" role="status" aria-live="polite"></output>
             </section>
 
-            <section class="tool-context-section" id="tool-context-section" aria-label="選択中のツール設定">
+            <section class="tool-context-section" id="tool-context-section" aria-label="選択中のツール設定" hidden>
                 <h2 class="tool-context-heading">
                     <i class="tool-icon" id="active-tool-icon" data-lucide="mouse-pointer-2" aria-hidden="true"></i>
                     <span id="active-tool-name">カーソル</span>
                 </h2>
-                <div class="quick-tool-settings" data-quick-settings="cursor">
-                    <span class="quick-setting-label">操作</span>
-                    <div class="setting-segments three-columns" role="radiogroup" aria-label="カーソル操作">
-                        <label class="setting-option"><input type="radio" name="quick-cursor-mode" value="select" checked><span><i data-lucide="mouse-pointer-2" aria-hidden="true"></i>選択</span></label>
-                        <label class="setting-option"><input type="radio" name="quick-cursor-mode" value="move"><span><i data-lucide="move" aria-hidden="true"></i>移動</span></label>
-                        <label class="setting-option"><input type="radio" name="quick-cursor-mode" value="transform"><span><i data-lucide="maximize-2" aria-hidden="true"></i>変形</span></label>
-                    </div>
-                </div>
                 <div class="quick-tool-settings" data-quick-settings="brush" hidden>
                     <span class="quick-setting-label">ブラシタイプ</span>
                     <div class="setting-segments" role="radiogroup" aria-label="ブラシタイプ">
@@ -2335,23 +2406,6 @@
                 </div>
             </section>
 
-            <section class="palette-section" id="swatch-palette-section" aria-labelledby="swatch-palette-heading">
-                <h2 class="palette-heading" id="swatch-palette-heading">スウォッチパレット</h2>
-                <div class="swatch-grid" id="swatch-grid" role="group" aria-label="色見本">
-                    <button class="swatch" type="button" style="--swatch-color: #111827" data-color="#111827" aria-label="濃紺" aria-pressed="false"></button>
-                    <button class="swatch" type="button" style="--swatch-color: #ffffff" data-color="#ffffff" aria-label="白" aria-pressed="false"></button>
-                    <button class="swatch" type="button" style="--swatch-color: #ef4444" data-color="#ef4444" aria-label="赤" aria-pressed="false"></button>
-                    <button class="swatch" type="button" style="--swatch-color: #f97316" data-color="#f97316" aria-label="オレンジ" aria-pressed="false"></button>
-                    <button class="swatch" type="button" style="--swatch-color: #facc15" data-color="#facc15" aria-label="黄色" aria-pressed="false"></button>
-                    <button class="swatch" type="button" style="--swatch-color: #22c55e" data-color="#22c55e" aria-label="緑" aria-pressed="false"></button>
-                    <button class="swatch" type="button" style="--swatch-color: #06b6d4" data-color="#06b6d4" aria-label="シアン" aria-pressed="false"></button>
-                    <button class="swatch" type="button" style="--swatch-color: #3b82f6" data-color="#3b82f6" aria-label="青" aria-pressed="false"></button>
-                    <button class="swatch" type="button" style="--swatch-color: #8b5cf6" data-color="#8b5cf6" aria-label="紫" aria-pressed="false"></button>
-                    <button class="swatch" type="button" style="--swatch-color: #ec4899" data-color="#ec4899" aria-label="ピンク" aria-pressed="false"></button>
-                    <button class="swatch" type="button" style="--swatch-color: #a16207" data-color="#a16207" aria-label="茶色" aria-pressed="false"></button>
-                    <button class="swatch" type="button" style="--swatch-color: #9ca3af" data-color="#9ca3af" aria-label="グレー" aria-pressed="false"></button>
-                </div>
-            </section>
         </aside>
         <div class="canvas" id="canvas">
 
@@ -2652,11 +2706,11 @@
                 <p class="settings-modal-description">カーソルの近くに操作の説明とプレビューを表示します。</p>
                 <div class="hint-mode-grid" role="radiogroup" aria-label="ヒントの表示形式">
                     <label class="hint-mode-choice">
-                        <input type="radio" name="tooltip-mode" value="cursor" checked>
+                        <input type="radio" name="tooltip-mode" value="cursor">
                         <span><i data-lucide="mouse-pointer-2" aria-hidden="true"></i><strong>カーソル表示</strong><small>説明とプレビュー</small></span>
                     </label>
                     <label class="hint-mode-choice">
-                        <input type="radio" name="tooltip-mode" value="none">
+                        <input type="radio" name="tooltip-mode" value="none" checked>
                         <span><i data-lucide="eye-off" aria-hidden="true"></i><strong>なし</strong><small>ヒントを隠す</small></span>
                     </label>
                     <label class="hint-mode-choice">
@@ -2688,9 +2742,9 @@
         }
 
         const propertiesPane = document.querySelector("#properties");
-        propertiesPane.querySelector("#swatch-palette-section").after(
-            propertiesPane.querySelector("#tool-context-section")
-        );
+        const colorSection = propertiesPane?.querySelector("#color-palette-section");
+        const toolContextSection = propertiesPane?.querySelector("#tool-context-section");
+        if (colorSection && toolContextSection) colorSection.after(toolContextSection);
 
         const mainNavigation = document.querySelector(".main-navigation");
         const navigationToggle = mainNavigation.querySelector(".navigation-toggle");
@@ -3224,9 +3278,15 @@
             toolButtons.forEach((button) => {
                 button.setAttribute("aria-pressed", String(button === tool));
             });
+            let hasQuick = false;
             quickSettings.forEach((settings) => {
-                settings.hidden = settings.dataset.quickSettings !== tool.dataset.tool;
+                const match = settings.dataset.quickSettings === tool.dataset.tool;
+                settings.hidden = !match;
+                if (match) hasQuick = true;
             });
+            if (toolContextSection) {
+                toolContextSection.hidden = !hasQuick || tool.dataset.tool === "cursor" || tool.dataset.tool === "hand";
+            }
             activeToolName.textContent = tool.getAttribute("aria-label");
             const iconName = tool.dataset.tool === "shapes"
                 ? document.querySelector(".quick-shape[aria-pressed='true']").dataset.icon
@@ -4003,7 +4063,23 @@
         const copyStatus = document.querySelector("#copy-status");
         const swatches = document.querySelectorAll(".swatch");
         const recentColors = document.querySelectorAll(".recent-color");
+        const recentWrap = document.getElementById("vp-recent-colors");
         const paletteState = { h: 24, s: 1, v: 1 };
+
+        function pushRecentColor(hex) {
+            if (!recentWrap || !hex) return;
+            const norm = hex.toLowerCase();
+            const buttons = Array.from(recentWrap.querySelectorAll(".recent-color"));
+            const existing = buttons.map(b => (b.dataset.color || "").toLowerCase()).filter(Boolean);
+            const next = [norm, ...existing.filter(c => c !== norm)].slice(0, 6);
+            next.forEach((c, idx) => {
+                const btn = buttons[idx];
+                if (!btn) return;
+                btn.dataset.color = c;
+                btn.style.setProperty("--recent-color", c);
+                btn.setAttribute("aria-label", c.toUpperCase());
+            });
+        }
 
         paletteDesign.addEventListener("change", () => {
             paletteStage.dataset.design = paletteDesign.value;
@@ -4261,14 +4337,17 @@
             swatch.addEventListener("click", () => {
                 Object.assign(paletteState, hexToHsv(swatch.dataset.color));
                 syncPaletteFromState(true);
+                pushRecentColor(swatch.dataset.color);
             });
         });
 
-        recentColors.forEach((color) => {
-            color.addEventListener("click", () => {
-                Object.assign(paletteState, hexToHsv(color.dataset.color));
-                syncPaletteFromState(true);
-            });
+        paletteColor.addEventListener("change", () => pushRecentColor(paletteColor.value));
+
+        document.addEventListener("click", (event) => {
+            const btn = event.target instanceof Element ? event.target.closest(".recent-color") : null;
+            if (!btn || !btn.dataset.color) return;
+            Object.assign(paletteState, hexToHsv(btn.dataset.color));
+            syncPaletteFromState(true);
         });
 
         updateColorDisplays();

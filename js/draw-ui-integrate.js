@@ -151,8 +151,23 @@
     if (!act) return;
     if (act === 'quit') { location.href = './index.html'; return; }
     if (act === 'to-motion') {
+      var navigated = false;
+      var goMotion = function (useHandoff) {
+        if (navigated) return;
+        navigated = true;
+        location.href = './motion.html?w=1920&h=1080&fps=24' + (useHandoff ? '&handoff=1' : '');
+      };
+      var onHandoff = function (ev) {
+        if (!ev.data || ev.data.source !== 'verse-engine' || ev.data.type !== 'handoff-ready') return;
+        window.removeEventListener('message', onHandoff);
+        goMotion(!!ev.data.ok);
+      };
+      window.addEventListener('message', onHandoff);
       send({ type: 'menu', action: 'export-png-session' });
-      setTimeout(function () { location.href = './motion.html?w=1920&h=1080&fps=24'; }, 200);
+      setTimeout(function () {
+        window.removeEventListener('message', onHandoff);
+        goMotion(false);
+      }, 900);
       return;
     }
     if (act.indexOf('tool-') === 0) {

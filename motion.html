@@ -34,7 +34,17 @@
     <span class="text-[13px] font-semibold tracking-tight">VerseMotion</span>
     <div class="h-4 w-px bg-white/10 mx-1"></div>
     <button id="btn-import-draw" class="motion-btn text-[11px]"><i class="fa-solid fa-file-import mr-1"></i>絵を読み込む</button>
-    <button id="btn-export-anim" class="motion-btn text-[11px]"><i class="fa-solid fa-download mr-1"></i>書き出し</button>
+    <button id="btn-open-vpaint" class="motion-btn text-[11px]"><i class="fa-regular fa-folder-open mr-1"></i>開く (.vpaint)</button>
+    <button id="btn-save-vpaint" class="motion-btn text-[11px]"><i class="fa-regular fa-floppy-disk mr-1"></i>保存 (.vpaint)</button>
+    <div class="relative">
+      <button id="btn-export-anim" class="motion-btn text-[11px]"><i class="fa-solid fa-download mr-1"></i>書き出し ▾</button>
+      <div id="export-menu" class="hidden absolute left-0 top-full mt-1 w-48 rounded-lg border border-white/15 bg-[#121212] shadow-xl py-1 z-50 text-[11px]">
+        <button type="button" data-exp="png-seq" class="w-full text-left px-3 py-1.5 hover:bg-white/10">連番 PNG (ZIP)</button>
+        <button type="button" data-exp="webm" class="w-full text-left px-3 py-1.5 hover:bg-white/10">動画 WebM</button>
+        <button type="button" data-exp="png" class="w-full text-left px-3 py-1.5 hover:bg-white/10">現在フレーム PNG</button>
+      </div>
+    </div>
+    <span id="export-progress" class="text-[11px] text-emerald-400 font-mono hidden"></span>
     <div class="flex-1"></div>
     <span id="motion-status" class="text-[11px] text-geist-500 font-mono">1 / 48 · 24fps</span>
   </header>
@@ -42,6 +52,7 @@
     <aside class="w-12 shrink-0 border-r border-white/10 flex flex-col items-center py-2 gap-1 bg-[#0a0a0a]">
       <button class="tool-btn active" data-tool="select" title="選択 (V)"><i class="fa-solid fa-arrow-pointer"></i></button>
       <button class="tool-btn" data-tool="brush" title="手描きコマ (B)"><i class="fa-solid fa-paintbrush"></i></button>
+      <button class="tool-btn" data-tool="eraser" title="消しゴム (E)"><i class="fa-solid fa-eraser"></i></button>
       <button class="tool-btn" data-tool="move" title="移動キー (M)"><i class="fa-solid fa-up-down-left-right"></i></button>
       <button class="tool-btn" data-tool="hand" title="パン (H)"><i class="fa-regular fa-hand"></i></button>
       <div class="flex-1"></div>
@@ -77,6 +88,25 @@
           </select>
         </div>
         <div>
+          <div class="text-[10px] text-geist-500 mb-1">ブラシ / セル描画</div>
+          <label class="prop-row"><span>カラー</span><input id="brush-color" type="color" value="#171717" class="w-10 h-6 bg-transparent border-0 p-0 cursor-pointer"></label>
+          <label class="prop-row"><span>サイズ</span><input id="brush-size" type="number" min="1" max="200" class="prop-num" value="8"></label>
+          <label class="prop-row"><span>硬さ</span><input id="brush-hardness" type="number" min="0" max="100" class="prop-num" value="90"></label>
+          <select id="brush-preset" class="w-full mt-1 bg-black/50 border border-white/10 rounded-md text-[11px] px-2 py-1 text-white">
+            <option value="pen">ペン</option>
+            <option value="ink">インクペン</option>
+            <option value="pencil">鉛筆</option>
+            <option value="charcoal">木炭</option>
+            <option value="crayon">クレヨン</option>
+            <option value="marker">マーカー</option>
+            <option value="watercolor">水彩</option>
+            <option value="airbrush">エアブラシ</option>
+            <option value="spray">スプレー</option>
+            <option value="calligraphy">カリグラフィ</option>
+            <option value="pixel">ピクセル</option>
+          </select>
+        </div>
+        <div>
           <div class="text-[10px] text-geist-500 mb-1">オニオン</div>
           <label class="prop-row"><span>前</span><input id="onion-before" type="number" min="0" max="6" class="prop-num" value="2"></label>
           <label class="prop-row"><span>後</span><input id="onion-after" type="number" min="0" max="6" class="prop-num" value="1"></label>
@@ -109,6 +139,13 @@
     </div>
   </section>
   <input type="file" id="import-file" accept="application/json,.json,image/*" class="hidden">
+  <input type="file" id="open-vpaint-file" accept=".vpaint,.vpc,.zip,.json" class="hidden">
+  <script src="./js/vp-zip.js"></script>
+  <script src="./js/core/project.js"></script>
+  <script src="./js/core/timeline.js"></script>
+  <script src="./js/core/brush-engine.js"></script>
+  <script src="./js/core/renderer.js"></script>
+  <script src="./js/core/exporter.js"></script>
   <script src="./js/motion-app.js"></script>
 </body>
 </html>

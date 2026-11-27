@@ -52,6 +52,16 @@
         document.querySelectorAll('.tool-button[data-tool]').forEach(function (b) {
           b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
         });
+        var ctxSec = document.getElementById('tool-context-section');
+        if (ctxSec) {
+          var hasQuick = false;
+          ctxSec.querySelectorAll('.quick-tool-settings').forEach(function (el) {
+            var m = el.getAttribute('data-quick-settings') === uiName;
+            el.hidden = !m;
+            if (m) hasQuick = true;
+          });
+          ctxSec.hidden = !hasQuick || uiName === 'cursor' || uiName === 'hand';
+        }
       }
       document.querySelectorAll('.tool-button[data-tool]').forEach(function (btn) {
         if (btn.__vpWired) return;

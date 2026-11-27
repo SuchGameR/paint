@@ -118,6 +118,19 @@
         var c = document.querySelector('#canvas-container canvas') || document.querySelector('canvas');
         if (c) sessionStorage.setItem('vp-import-png', c.toDataURL('image/png'));
       } catch (e) {}
+      var stHandoff = getState();
+      if (window.VerseCore && window.VerseCore.Project && stHandoff) {
+        try {
+          var unified = window.VerseCore.Project.syncFromDrawState(stHandoff);
+          window.VerseCore.Project.saveProjectIDB(unified, 'handoff').then(function () {
+            if (ev.source) ev.source.postMessage({ source: 'verse-engine', type: 'handoff-ready', ok: true }, '*');
+          }).catch(function () {
+            if (ev.source) ev.source.postMessage({ source: 'verse-engine', type: 'handoff-ready', ok: false }, '*');
+          });
+          return;
+        } catch (err) {}
+      }
+      if (ev.source) ev.source.postMessage({ source: 'verse-engine', type: 'handoff-ready', ok: false }, '*');
     }
   });
 })();

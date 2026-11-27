@@ -32,18 +32,26 @@
     var s = document.createElement('style');
     s.id = 'vp-layers-section-styles';
     s.textContent = [
-      '#layers-section{margin-bottom:12px;padding-bottom:11px;border-bottom:1px solid #292929;position:relative;}',
-      '.vp-layers-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:7px;padding-right:26px;}',
-      '.vp-layers-title{font-size:12px;font-weight:600;color:#e8e8e8;letter-spacing:.02em;}',
-      '.vp-layers-add{width:22px;height:22px;border:1px solid #374138;border-radius:6px;background:#121613;color:#cfe8d8;cursor:pointer;font-size:13px;line-height:1;display:grid;place-items:center;}',
+      '#layers-section{margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid #292929;position:relative;}',
+      '.vp-layers-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;padding-right:26px;}',
+      '.vp-layers-title{font-size:11px;font-weight:600;color:#d6ded8;letter-spacing:.03em;}',
+      '.vp-layers-add{width:20px;height:20px;border:1px solid #374138;border-radius:5px;background:#121613;color:#cfe8d8;cursor:pointer;font-size:12px;line-height:1;display:grid;place-items:center;}',
       '.vp-layers-add:hover{border-color:#4d6253;background:#182019;}',
-      '.vp-layers-list{display:flex;flex-direction:column;gap:3px;max-height:240px;overflow:auto;padding-right:2px;}',
-      '.vp-side-layer{display:flex;align-items:center;gap:4px;padding:5px 6px;border-radius:7px;border:1px solid transparent;background:#151a16;color:#c9d3cc;font:11px/1.2 system-ui,sans-serif;cursor:grab;touch-action:none;user-select:none;}',
+      '.vp-layers-list{display:flex;flex-direction:column;gap:2px;max-height:200px;overflow:auto;padding-right:2px;}',
+      '.vp-side-layer{display:flex;align-items:center;gap:4px;min-height:24px;padding:3px 6px;border-radius:6px;border:1px solid transparent;background:#131714;color:#c9d3cc;font:11px/1.2 system-ui,sans-serif;cursor:grab;touch-action:none;user-select:none;transition:background .12s,border-color .12s;}',
       '.vp-side-layer:hover{background:#1b211c;border-color:#2c3a30;}',
       '.vp-side-layer.is-active{border-color:#2f6b46;background:#1b2a20;color:#eafff1;}',
-      '.vp-side-layer.is-dragging{opacity:.55;cursor:grabbing;}',
-      '.vp-side-layer-vis,.vp-side-layer-lock{flex:0 0 auto;width:18px;height:18px;border:0;border-radius:5px;background:transparent;color:#9fb0a4;cursor:pointer;font-size:10px;display:grid;place-items:center;padding:0;}',
+      '.vp-side-layer.is-hidden{opacity:.52;}',
+      '.vp-side-layer.is-dragging{opacity:.45;border-style:dashed;border-color:#4ade80;cursor:grabbing;}',
+      '.vp-side-layer.is-drop-before{box-shadow:inset 0 2px 0 0 #22c55e, 0 -2px 8px rgba(34,197,94,.35);background:#17261c;}',
+      '.vp-side-layer.is-drop-after{box-shadow:inset 0 -2px 0 0 #22c55e, 0 2px 8px rgba(34,197,94,.35);background:#17261c;}',
+      '.vp-side-layer-actions{display:flex;align-items:center;gap:2px;opacity:0;width:0;overflow:hidden;pointer-events:none;transition:opacity .12s;}',
+      '.vp-side-layer:hover .vp-side-layer-actions,.vp-side-layer:focus-within .vp-side-layer-actions{opacity:1;width:auto;overflow:visible;pointer-events:auto;}',
+      '.vp-side-layer-vis,.vp-side-layer-lock,.vp-side-layer-del{flex:0 0 auto;width:16px;height:16px;border:0;border-radius:4px;background:transparent;color:#9fb0a4;cursor:pointer;font-size:10px;display:grid;place-items:center;padding:0;}',
       '.vp-side-layer-vis:hover,.vp-side-layer-lock:hover{background:#26312a;color:#eafff1;}',
+      '.vp-side-layer-del:hover{background:#472424;color:#fca5a5;}',
+      '.vp-side-layer-state{flex:0 0 auto;font-size:9px;color:#7f8c83;}',
+      '.vp-side-layer:hover .vp-side-layer-state,.vp-side-layer:focus-within .vp-side-layer-state{display:none;}',
       '.vp-side-layer-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
       '.vp-side-layer-count{flex:0 0 auto;font-size:9px;color:#7f8c83;background:#0e120f;border-radius:999px;padding:1px 5px;}',
       '.vp-layers-empty{font-size:11px;color:#7f8c83;padding:6px 4px;}'
@@ -308,6 +316,7 @@
   }
   var sidebarLayersList = null;
   var sidebarLayerDragging = false;
+  var sidebarLayerRenderKey = '';
 
   function ensureLayersSection() {
     var props = document.getElementById('properties');
@@ -357,15 +366,24 @@
       if (event.button !== 0) return;
       if (event.target.closest('button')) return;
       event.preventDefault();
+      var pointerId = event.pointerId;
       var startY = event.clientY;
       var lastY = startY;
       var started = false;
       var frame = null;
       row.__vpJustDragged = false;
 
+      function clearDropHighlights() {
+        if (!sidebarLayersList) return;
+        Array.prototype.slice.call(sidebarLayersList.children).forEach(function (el) {
+          el.classList.remove('is-drop-before', 'is-drop-after');
+        });
+      }
+
       function applyPosition() {
         frame = null;
         if (!sidebarLayersList) return;
+        clearDropHighlights();
         var rows = Array.prototype.slice.call(sidebarLayersList.children).filter(function (el) {
           return el !== row && el.classList.contains('vp-side-layer');
         });
@@ -374,11 +392,17 @@
           var rect = rows[i].getBoundingClientRect();
           if (lastY < rect.top + rect.height / 2) { insertBefore = rows[i]; break; }
         }
-        if (insertBefore) sidebarLayersList.insertBefore(row, insertBefore);
-        else sidebarLayersList.appendChild(row);
+        if (insertBefore) {
+          insertBefore.classList.add('is-drop-before');
+          if (row.nextSibling !== insertBefore) sidebarLayersList.insertBefore(row, insertBefore);
+        } else {
+          if (rows.length) rows[rows.length - 1].classList.add('is-drop-after');
+          if (sidebarLayersList.lastChild !== row) sidebarLayersList.appendChild(row);
+        }
       }
 
       function onMove(moveEvent) {
+        if (moveEvent.pointerId !== pointerId) return;
         lastY = moveEvent.clientY;
         if (!started && Math.abs(lastY - startY) < 4) return;
         if (!started) {
@@ -390,43 +414,53 @@
       }
 
       function cleanup() {
-        row.removeEventListener('pointermove', onMove);
-        row.removeEventListener('pointerup', onUp);
-        row.removeEventListener('pointercancel', onCancel);
+        window.removeEventListener('pointermove', onMove, true);
+        window.removeEventListener('pointerup', onUp, true);
+        window.removeEventListener('pointercancel', onCancel, true);
         if (frame) cancelAnimationFrame(frame);
         frame = null;
-        try {
-          if (row.hasPointerCapture(event.pointerId)) row.releasePointerCapture(event.pointerId);
-        } catch (err) {}
+        clearDropHighlights();
       }
 
-      function onUp() {
+      function onUp(upEvent) {
+        if (upEvent.pointerId !== pointerId) return;
         cleanup();
         if (!started) return;
+        if (frame) { cancelAnimationFrame(frame); frame = null; }
+        applyPosition();
         sidebarLayerDragging = false;
         row.classList.remove('is-dragging');
         row.__vpJustDragged = true;
+        setTimeout(function () { row.__vpJustDragged = false; }, 120);
         var order = Array.prototype.slice.call(sidebarLayersList.children)
           .map(function (el) { return el.dataset.layerId; })
           .filter(Boolean)
           .reverse(); // displayed top-first -> engine bottom-first
+        if (Array.isArray(engineState.layers) && order.length) {
+          var byId = {};
+          engineState.layers.forEach(function (L) { byId[L.id] = L; });
+          engineState.layers = order.map(function (id) { return byId[id]; }).filter(Boolean);
+        }
+        sidebarLayerRenderKey = '';
         send({ type: 'api', method: 'setLayerOrder', order: order });
         send({ type: 'ping' });
       }
 
-      function onCancel() {
+      function onCancel(cancelEvent) {
+        if (cancelEvent.pointerId !== pointerId) return;
         cleanup();
         if (started) {
           sidebarLayerDragging = false;
           row.classList.remove('is-dragging');
+          sidebarLayerRenderKey = '';
           renderSidebarLayers();
         }
       }
 
-      try { row.setPointerCapture(event.pointerId); } catch (err) {}
-      row.addEventListener('pointermove', onMove);
-      row.addEventListener('pointerup', onUp);
-      row.addEventListener('pointercancel', onCancel);
+      // Listen on window (without setPointerCapture on row) so reordering row in DOM never fires pointercancel
+      window.addEventListener('pointermove', onMove, true);
+      window.addEventListener('pointerup', onUp, true);
+      window.addEventListener('pointercancel', onCancel, true);
     });
   }
 
@@ -435,6 +469,12 @@
     if (!sidebarLayersList || sidebarLayerDragging) return;
     var layers = engineState.layers || [];
     var activeId = engineState.activeLayerId;
+    var renderKey = JSON.stringify([
+      activeId,
+      layers.map(function (l) { return [l.id, l.name, l.visible !== false, !!l.locked, l.count || 0]; })
+    ]);
+    if (renderKey === sidebarLayerRenderKey) return;
+    sidebarLayerRenderKey = renderKey;
     sidebarLayersList.replaceChildren();
     if (!layers.length) {
       var empty = document.createElement('p');
@@ -445,11 +485,26 @@
     }
     layers.slice().reverse().forEach(function (layer) {
       var row = document.createElement('div');
-      row.className = 'vp-side-layer' + (layer.id === activeId ? ' is-active' : '');
+      row.className = 'vp-side-layer' +
+        (layer.id === activeId ? ' is-active' : '') +
+        (layer.visible === false ? ' is-hidden' : '');
       row.dataset.layerId = layer.id;
       row.setAttribute('role', 'listitem');
       row.setAttribute('aria-pressed', String(layer.id === activeId));
 
+      var name = document.createElement('span');
+      name.className = 'vp-side-layer-name';
+      name.textContent = layer.name || layer.id;
+      name.ondblclick = function (event) {
+        event.stopPropagation();
+        var next = window.prompt('レイヤー名', layer.name || '');
+        if (next && next.trim()) {
+          send({ type: 'api', method: 'renameLayer', id: layer.id, name: next.trim() });
+        }
+      };
+
+      var actions = document.createElement('span');
+      actions.className = 'vp-side-layer-actions';
       var visibility = sidebarLayerButton(
         'vp-side-layer-vis',
         layer.visible === false ? '○' : '●',
@@ -462,21 +517,29 @@
         layer.locked ? 'ロックを解除' : 'レイヤーをロック',
         function () { send({ type: 'api', method: 'toggleLayerLock', id: layer.id }); }
       );
-      var name = document.createElement('span');
-      name.className = 'vp-side-layer-name';
-      name.textContent = layer.name || layer.id;
-      name.ondblclick = function (event) {
-        event.stopPropagation();
-        var next = window.prompt('レイヤー名', layer.name || '');
-        if (next && next.trim()) {
-          send({ type: 'api', method: 'renameLayer', id: layer.id, name: next.trim() });
-        }
-      };
+      actions.append(visibility, lock);
+      if (layers.length > 1) {
+        var del = sidebarLayerButton(
+          'vp-side-layer-del',
+          '×',
+          'レイヤーを削除',
+          function () { send({ type: 'api', method: 'deleteLayer', id: layer.id }); }
+        );
+        actions.appendChild(del);
+      }
+
+      row.appendChild(name);
+      if (layer.visible === false || layer.locked) {
+        var badge = document.createElement('span');
+        badge.className = 'vp-side-layer-state';
+        badge.textContent = (layer.visible === false ? '○' : '') + (layer.locked ? '🔒' : '');
+        row.appendChild(badge);
+      }
       var count = document.createElement('span');
       count.className = 'vp-side-layer-count';
       count.textContent = layer.count != null ? String(layer.count) : '';
+      row.append(actions, count);
 
-      row.append(visibility, lock, name, count);
       row.addEventListener('click', function () {
         if (row.__vpJustDragged) { row.__vpJustDragged = false; return; }
         send({ type: 'api', method: 'setActiveLayer', id: layer.id });
