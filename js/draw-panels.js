@@ -54,6 +54,27 @@
       '.vp-side-layer:hover .vp-side-layer-state,.vp-side-layer:focus-within .vp-side-layer-state{display:none;}',
       '.vp-side-layer-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
       '.vp-side-layer-count{flex:0 0 auto;font-size:9px;color:#7f8c83;background:#0e120f;border-radius:999px;padding:1px 5px;}',
+      '.vp-side-layer-chev{flex:0 0 auto;width:15px;height:15px;border:0;border-radius:4px;background:transparent;color:#8a968e;font-size:9px;display:grid;place-items:center;cursor:pointer;padding:0;transition:transform .14s;}',
+      '.vp-side-layer-chev:hover{background:#26312a;color:#eafff1;}',
+      '.vp-side-layer-chev.is-open{transform:rotate(90deg);color:#34d399;}',
+      '.vp-side-layer-3d{flex:0 0 auto;border:1px solid #303a33;border-radius:4px;background:#101411;color:#7f8c83;font-size:8.5px;font-weight:700;padding:1px 4px;cursor:pointer;line-height:1.1;}',
+      '.vp-side-layer-3d.is-on{border-color:#2f6b46;background:#163322;color:#34d399;}',
+      '.vp-layer-tree{display:flex;flex-direction:column;gap:1px;padding:2px 0 4px 12px;border-left:1px dashed #2c3830;margin:0 0 3px 7px;}',
+      '.vp-tree-item{display:flex;align-items:center;gap:5px;min-height:22px;padding:2px 6px;border-radius:5px;font-size:10.5px;color:#bac4bd;cursor:pointer;user-select:none;}',
+      '.vp-tree-item:hover{background:#1b211c;color:#fff;}',
+      '.vp-tree-item.is-selected{background:#1c2d22;color:#6ee7b7;font-weight:600;}',
+      '.vp-tree-badge{flex:0 0 auto;font-size:8.5px;font-weight:700;padding:1px 4px;border-radius:3px;line-height:1.1;}',
+      '.vp-tree-badge--v{background:#1b2b3a;color:#60a5fa;}',
+      '.vp-tree-badge--r{background:#33221a;color:#fb923c;}',
+      '.vp-tree-badge--g{background:#2b233a;color:#c084fc;}',
+      '.vp-tree-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
+      '.vp-tree-vis{flex:0 0 auto;border:0;background:transparent;color:#7f8c83;font-size:9px;cursor:pointer;padding:0 2px;}',
+      '.vp-tree-vis:hover{color:#fff;}',
+      '.vp-layer-3d-box{background:#101411;border:1px solid #263329;border-radius:6px;padding:6px 7px;margin:2px 0 4px;display:flex;flex-direction:column;gap:4px;}',
+      '.vp-layer-3d-row{display:flex;align-items:center;gap:6px;font-size:9.5px;color:#a5b2a9;}',
+      '.vp-layer-3d-row span:first-child{width:38px;flex-shrink:0;}',
+      '.vp-layer-3d-row input{flex:1;height:12px;accent-color:#34d399;}',
+      '.vp-layer-3d-row output{width:32px;text-align:right;font-family:monospace;color:#d6e4da;}',
       '.vp-layers-empty{font-size:11px;color:#7f8c83;padding:6px 4px;}'
     ].join('');
     document.head.appendChild(s);
@@ -317,6 +338,63 @@
   var sidebarLayersList = null;
   var sidebarLayerDragging = false;
   var sidebarLayerRenderKey = '';
+  var expandedLayers = new Set();
+  var expandedGroups = new Set();
+
+  function renderTreeChildren(parentEl, items, depth) {
+    (items || []).forEach(function (item) {
+      var row = document.createElement('div');
+      row.className = 'vp-tree-item' + (item.selected ? ' is-selected' : '');
+      row.style.paddingLeft = (6 + depth * 10) + 'px';
+
+      if (item.kind === 'group') {
+        var isGrpOpen = expandedGroups.has(item.id);
+        var chev = document.createElement('button');
+        chev.type = 'button';
+        chev.className = 'vp-side-layer-chev' + (isGrpOpen ? ' is-open' : '');
+        chev.textContent = '▶';
+        chev.title = 'フォルダを展開';
+        chev.onclick = function (e) {
+          e.stopPropagation();
+          if (expandedGroups.has(item.id)) expandedGroups.delete(item.id);
+          else expandedGroups.add(item.id);
+          sidebarLayerRenderKey = '';
+          renderSidebarLayers();
+        };
+        row.appendChild(chev);
+      }
+
+      var badge = document.createElement('span');
+      badge.className = 'vp-tree-badge ' + (item.kind === 'group' ? 'vp-tree-badge--g' : (item.kind === 'raster' ? 'vp-tree-badge--r' : 'vp-tree-badge--v'));
+      badge.textContent = item.kind === 'group' ? '📁' : (item.kind === 'raster' ? 'R' : 'V');
+      badge.title = item.kind === 'group' ? 'グループフォルダ' : (item.kind === 'raster' ? 'ラスターデータ' : 'ベクターパス');
+
+      var lbl = document.createElement('span');
+      lbl.className = 'vp-tree-label';
+      lbl.textContent = item.label || item.type;
+
+      var vis = document.createElement('button');
+      vis.type = 'button';
+      vis.className = 'vp-tree-vis';
+      vis.textContent = item.visible === false ? '○' : '●';
+      vis.title = item.visible === false ? '表示' : '非表示';
+      vis.onclick = function (e) {
+        e.stopPropagation();
+        send({ type: 'api', method: 'toggleObjectVis', id: item.id });
+      };
+
+      row.append(badge, lbl, vis);
+      row.addEventListener('click', function (e) {
+        e.stopPropagation();
+        send({ type: 'api', method: 'selectObject', id: item.id, additive: e.shiftKey || e.ctrlKey });
+      });
+      parentEl.appendChild(row);
+
+      if (item.kind === 'group' && expandedGroups.has(item.id) && Array.isArray(item.children)) {
+        renderTreeChildren(parentEl, item.children, depth + 1);
+      }
+    });
+  }
 
   function ensureLayersSection() {
     var props = document.getElementById('properties');
@@ -471,7 +549,11 @@
     var activeId = engineState.activeLayerId;
     var renderKey = JSON.stringify([
       activeId,
-      layers.map(function (l) { return [l.id, l.name, l.visible !== false, !!l.locked, l.count || 0]; })
+      Array.from(expandedLayers),
+      Array.from(expandedGroups),
+      layers.map(function (l) {
+        return [l.id, l.name, l.visible !== false, !!l.locked, !!l.is3D, l.depthZ || 0, l.rotateX || 0, l.rotateY || 0, !!l.hasPaint, l.count || 0, l.items || []];
+      })
     ]);
     if (renderKey === sidebarLayerRenderKey) return;
     sidebarLayerRenderKey = renderKey;
@@ -484,6 +566,7 @@
       return;
     }
     layers.slice().reverse().forEach(function (layer) {
+      var isOpen = expandedLayers.has(layer.id);
       var row = document.createElement('div');
       row.className = 'vp-side-layer' +
         (layer.id === activeId ? ' is-active' : '') +
@@ -491,6 +574,18 @@
       row.dataset.layerId = layer.id;
       row.setAttribute('role', 'listitem');
       row.setAttribute('aria-pressed', String(layer.id === activeId));
+
+      var chev = sidebarLayerButton(
+        'vp-side-layer-chev' + (isOpen ? ' is-open' : ''),
+        '▶',
+        'パス・中身を展開/折りたたみ',
+        function () {
+          if (expandedLayers.has(layer.id)) expandedLayers.delete(layer.id);
+          else expandedLayers.add(layer.id);
+          sidebarLayerRenderKey = '';
+          renderSidebarLayers();
+        }
+      );
 
       var name = document.createElement('span');
       name.className = 'vp-side-layer-name';
@@ -502,6 +597,16 @@
           send({ type: 'api', method: 'renameLayer', id: layer.id, name: next.trim() });
         }
       };
+
+      var btn3d = sidebarLayerButton(
+        'vp-side-layer-3d' + (layer.is3D ? ' is-on' : ''),
+        '3D',
+        '3Dレイヤー（奥行き配置）の切り替え',
+        function () {
+          if (!layer.is3D) expandedLayers.add(layer.id);
+          send({ type: 'api', method: 'toggleLayer3D', id: layer.id });
+        }
+      );
 
       var actions = document.createElement('span');
       actions.className = 'vp-side-layer-actions';
@@ -528,7 +633,7 @@
         actions.appendChild(del);
       }
 
-      row.appendChild(name);
+      row.append(chev, name, btn3d);
       if (layer.visible === false || layer.locked) {
         var badge = document.createElement('span');
         badge.className = 'vp-side-layer-state';
@@ -546,6 +651,60 @@
       });
       wireSidebarLayerDrag(row);
       sidebarLayersList.appendChild(row);
+
+      if (isOpen) {
+        var tree = document.createElement('div');
+        tree.className = 'vp-layer-tree';
+
+        if (layer.is3D) {
+          var box3d = document.createElement('div');
+          box3d.className = 'vp-layer-3d-box';
+          [
+            ['奥行きZ', 'depthZ', -400, 800, layer.depthZ || 0, ''],
+            ['X傾き', 'rotateX', -65, 65, layer.rotateX || 0, '°'],
+            ['Y回転', 'rotateY', -65, 65, layer.rotateY || 0, '°']
+          ].forEach(function (spec) {
+            var r3 = document.createElement('label');
+            r3.className = 'vp-layer-3d-row';
+            var sp = document.createElement('span');
+            sp.textContent = spec[0];
+            var inp = document.createElement('input');
+            inp.type = 'range';
+            inp.min = String(spec[2]);
+            inp.max = String(spec[3]);
+            inp.value = String(spec[4]);
+            var out = document.createElement('output');
+            out.textContent = String(spec[4]) + spec[5];
+            inp.addEventListener('input', function () {
+              out.textContent = inp.value + spec[5];
+              var payload = {};
+              payload[spec[1]] = Number(inp.value);
+              send({ type: 'api', method: 'updateLayer3D', id: layer.id, props: payload });
+            });
+            r3.append(sp, inp, out);
+            box3d.appendChild(r3);
+          });
+          tree.appendChild(box3d);
+        }
+
+        if (layer.hasPaint) {
+          var rRow = document.createElement('div');
+          rRow.className = 'vp-tree-item';
+          rRow.innerHTML = '<span class="vp-tree-badge vp-tree-badge--r">R</span><span class="vp-tree-label">ラスターペイント</span>';
+          tree.appendChild(rRow);
+        }
+
+        if (Array.isArray(layer.items) && layer.items.length) {
+          renderTreeChildren(tree, layer.items, 0);
+        } else if (!layer.hasPaint && !layer.is3D) {
+          var none = document.createElement('div');
+          none.className = 'vp-layers-empty';
+          none.textContent = '空のレイヤー';
+          tree.appendChild(none);
+        }
+
+        sidebarLayersList.appendChild(tree);
+      }
     });
   }
 

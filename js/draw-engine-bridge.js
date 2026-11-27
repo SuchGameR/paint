@@ -499,6 +499,33 @@
           try { layerThumbCache.map[L.id] = makeLayerThumb(st, L.id); } catch (err) { layerThumbCache.map[L.id] = ''; }
         });
       }
+      var OBJ_TYPE_LABELS = {
+        path: 'パス', bezier: 'ベジェパス', rect: '四角形', roundrect: '角丸四角',
+        circle: '楕円', triangle: '三角形', star: '星', hexagon: '六角形', polygon: '多角形',
+        line: '直線', arrow: '矢印', text: 'テキスト', image: '画像', group: 'グループ'
+      };
+      function summarizeObject(o) {
+        if (!o) return null;
+        var item = {
+          id: o.id,
+          type: o.type || 'object',
+          label: o.name || OBJ_TYPE_LABELS[o.type] || o.type || 'オブジェクト',
+          kind: (o.type === 'image') ? 'raster' : (o.type === 'group' ? 'group' : 'vector'),
+          visible: o.visible !== false,
+          selected: !!(st.selectedIds && st.selectedIds.has(o.id))
+        };
+        if (o.type === 'group' && Array.isArray(o.children)) {
+          item.children = o.children.map(summarizeObject).filter(Boolean);
+        }
+        return item;
+      }
+      var layerObjects = {};
+      (st.objects || []).forEach(function (obj) {
+        if (!obj || !obj.layerId) return;
+        if (!layerObjects[obj.layerId]) layerObjects[obj.layerId] = [];
+        layerObjects[obj.layerId].push(summarizeObject(obj));
+      });
+      var hasAnyPaint = (st.paintChunks instanceof Map && st.paintChunks.size > 0);
       var layers = (st.layers || []).map(function (L) {
         return {
           id: L.id,
@@ -506,19 +533,59 @@
           visible: L.visible !== false,
           locked: !!L.locked,
           type: L.type || 'layer',
+          is3D: !!L.is3D,
+          depthZ: L.depthZ || 0,
+          rotateX: L.rotateX || 0,
+          rotateY: L.rotateY || 0,
+          perspective: L.perspective || 900,
+          hasPaint: hasAnyPaint && L.id === st.activeLayerId,
           count: layerCounts[L.id] || 0,
+          items: layerObjects[L.id] || [],
           thumb: layerThumbCache.map[L.id] || ''
         };
       });
       var regions = (st.regions || []).map(function (r) {
         return { id: r.id, name: r.name || r.id };
       });
+      var firstSel = null;
+      if (st.selectedIds && st.selectedIds.size) {
+        for (var oi = 0; oi < (st.objects || []).length; oi++) {
+          if (st.selectedIds.has(st.objects[oi].id)) { firstSel = st.objects[oi]; break; }
+        }
+      }
+      var selectedProps = firstSel ? {
+        id: firstSel.id,
+        type: firstSel.type,
+        color: firstSel.color || '#171717',
+        strokeEnabled: firstSel.strokeEnabled !== false,
+        strokeWidth: firstSel.strokeWidth != null ? firstSel.strokeWidth : 2,
+        strokeDash: firstSel.strokeDash || 'solid',
+        fill: firstSel.fill || '',
+        fillEnabled: !!firstSel.fill,
+        opacity: firstSel.opacity != null ? firstSel.opacity : 1,
+        shadowEnabled: !!firstSel.shadowEnabled,
+        shadowColor: firstSel.shadowColor || '#000000',
+        shadowBlur: firstSel.shadowBlur != null ? firstSel.shadowBlur : 14,
+        shadowOffsetX: firstSel.shadowOffsetX != null ? firstSel.shadowOffsetX : 6,
+        shadowOffsetY: firstSel.shadowOffsetY != null ? firstSel.shadowOffsetY : 8,
+        cornerRadius: firstSel.cornerRadius || 0,
+        closed: !!firstSel.closed,
+        rotation: firstSel.rotation || 0,
+        blur: firstSel.blur || 0,
+        depthZ: firstSel.depthZ || 0,
+        tiltX: firstSel.tiltX || 0,
+        tiltY: firstSel.tiltY || 0,
+        extrudeDepth: firstSel.extrudeDepth || 0,
+        extrudeColor: firstSel.extrudeColor || '#1e293b',
+        strokeText: !!firstSel.strokeText
+      } : null;
       window.parent.postMessage({
         source: 'verse-engine', type: 'state',
         tool: st.tool, mode: st.mode, color: st.color, strokeWidth: st.strokeWidth,
         zoom: st.zoom, infiniteCanvas: st.infiniteCanvas, activeLayerId: st.activeLayerId,
         layers: layers, regions: regions,
-        selectedCount: st.selectedIds ? st.selectedIds.size : 0
+        selectedCount: st.selectedIds ? st.selectedIds.size : 0,
+        selectedProps: selectedProps
       }, '*');
     } catch (e) {}
   }
@@ -635,6 +702,14 @@
         else click($('zoom-reset'));
         postState();
         break;
+      case 'resetViewRotation':
+        var stRot = getState();
+        if (stRot) {
+          stRot.viewRotation = 0;
+          redraw();
+          if (ev.source) ev.source.postMessage({ source: 'verse-engine', type: 'view-rotation', angle: 0, reset: true }, '*');
+        }
+        break;
       case 'api':
         if (data.method === 'click' && data.id) click($(data.id));
         var state = getState();
@@ -736,6 +811,74 @@
               redraw();
             }
           }
+        } else if (data.method === 'selectObject' && state) {
+          var targetId = data.id;
+          if (targetId) {
+            if (!data.additive) state.selectedIds = new Set([targetId]);
+            else {
+              if (state.selectedIds.has(targetId)) state.selectedIds.delete(targetId);
+              else state.selectedIds.add(targetId);
+            }
+            if (state.mode !== 'vector') click($('mode-vector-btn'));
+            setTool('select');
+            postState();
+            redraw();
+          }
+        } else if (data.method === 'toggleObjectVis' && state) {
+          (state.objects || []).forEach(function (o) {
+            if (o && o.id === data.id) o.visible = (o.visible === false);
+          });
+          invalidateSceneCaches();
+          postState();
+          redraw();
+        } else if (data.method === 'toggleLayer3D' && state) {
+          var l3d = (state.layers || []).find(function (L) { return L.id === data.id; });
+          if (l3d) {
+            l3d.is3D = !l3d.is3D;
+            if (l3d.is3D) {
+              if (l3d.depthZ == null) l3d.depthZ = 0;
+              if (l3d.rotateX == null) l3d.rotateX = 0;
+              if (l3d.rotateY == null) l3d.rotateY = 0;
+              if (l3d.perspective == null) l3d.perspective = 900;
+            }
+            invalidateSceneCaches();
+            postState();
+            redraw();
+          }
+        } else if (data.method === 'updateLayer3D' && state) {
+          var ul3d = (state.layers || []).find(function (L) { return L.id === data.id; });
+          if (ul3d && data.props) {
+            ul3d.is3D = true;
+            if (data.props.depthZ != null) ul3d.depthZ = Number(data.props.depthZ) || 0;
+            if (data.props.rotateX != null) ul3d.rotateX = Number(data.props.rotateX) || 0;
+            if (data.props.rotateY != null) ul3d.rotateY = Number(data.props.rotateY) || 0;
+            if (data.props.perspective != null) ul3d.perspective = Math.max(200, Number(data.props.perspective) || 900);
+            invalidateSceneCaches();
+            postState();
+            redraw();
+          }
+        }
+        break;
+      case 'updateSelectedProps':
+        var stUpd = getState();
+        if (stUpd && data.props && stUpd.selectedIds && stUpd.selectedIds.size) {
+          (stUpd.objects || []).forEach(function (o) {
+            if (!o || !stUpd.selectedIds.has(o.id)) return;
+            Object.keys(data.props).forEach(function (k) {
+              if (data.props[k] === undefined) return;
+              if (k === 'fill' && !data.props[k]) delete o.fill;
+              else o[k] = data.props[k];
+            });
+          });
+          invalidateSceneCaches();
+          redraw();
+          postState();
+        }
+        break;
+      case 'pathAction':
+        if (typeof window.__VP_PATH_ACTION === 'function' && data.action) {
+          window.__VP_PATH_ACTION(data.action);
+          postState();
         }
         break;
       case 'project':
@@ -784,6 +927,19 @@
         redraw();
         postState();
         break;
+      case 'brushConfig':
+        var stBc = getState();
+        if (stBc && data.config && typeof data.config === 'object') {
+          stBc.brushConfig = Object.assign({}, stBc.brushConfig || {}, data.config);
+          if (data.config.opacity != null) stBc.opacity = Math.max(0.01, Math.min(1, Number(data.config.opacity)));
+          if (data.config.hardness != null) stBc.hardness = Math.max(0, Math.min(1, Number(data.config.hardness)));
+          if (data.config.stabilize != null) stBc.stabilize = Math.max(0, Math.min(100, Number(data.config.stabilize)));
+          if (data.config.size != null) setBrushSize(data.config.size);
+          if (data.config.preset) stBc.paintPreset = data.config.preset;
+          redraw();
+          postState();
+        }
+        break;
       case 'brush':
         if (!window.__VP_BRUSH_STORE) break;
         if (data.action === 'import' && data.brush) {
@@ -805,6 +961,89 @@
       case 'settings':
         if (data.autosave != null && typeof window.__VP_SET_AUTOSAVE === 'function') {
           window.__VP_SET_AUTOSAVE(!!data.autosave);
+        }
+        var stSet = getState();
+        if (stSet) {
+          if (data.resetDefaults) {
+            var rBtn = $('btn-reset-defaults');
+            if (rBtn) rBtn.click();
+          }
+          if (data.canvasBg != null) {
+            stSet.canvasBg = data.canvasBg;
+            document.querySelectorAll('.bg-btn').forEach(function (b) {
+              b.classList.toggle('active', b.dataset.bg === data.canvasBg);
+            });
+          }
+          if (data.gridMode != null) stSet.gridMode = data.gridMode;
+          if (data.gridSnap != null) {
+            stSet.gridSnap = !!data.gridSnap;
+            var gsEl = $('grid-snap-toggle');
+            if (gsEl) gsEl.checked = stSet.gridSnap;
+          }
+          if (data.gridSize != null) {
+            stSet.gridSize = Math.max(4, Math.min(200, Number(data.gridSize) || 40));
+            var gslEl = $('grid-size-slider');
+            if (gslEl) gslEl.value = String(stSet.gridSize);
+          }
+          if (data.pixelGrid != null) {
+            stSet.pixelGrid = !!data.pixelGrid;
+            var pgEl = $('pixel-grid-toggle');
+            if (pgEl) pgEl.checked = stSet.pixelGrid;
+          }
+          if (data.pixelSnap != null) {
+            stSet.pixelSnap = !!data.pixelSnap;
+            var psEl = $('pixel-snap-toggle');
+            if (psEl) psEl.checked = stSet.pixelSnap;
+          }
+          if (data.pressureEnabled != null) {
+            stSet.pressureEnabled = !!data.pressureEnabled;
+            ['pressure-toggle', 'pressure-toggle-left'].forEach(function (id) {
+              var el = $(id);
+              if (el) el.checked = stSet.pressureEnabled;
+            });
+          }
+          if (data.pressureMin != null) {
+            stSet.pressureMin = Math.max(0.02, Math.min(1, Number(data.pressureMin)));
+            var pmEl = $('pressure-min-slider');
+            if (pmEl) pmEl.value = String(Math.round(stSet.pressureMin * 100));
+          }
+          if (data.pressureCurve != null) {
+            stSet.pressureCurve = Math.max(0.3, Math.min(3, Number(data.pressureCurve) || 1));
+          }
+          if (data.stabilize != null) {
+            stSet.stabilize = Math.max(0, Math.min(100, Number(data.stabilize) || 0));
+          }
+          if (data.quickSwapEnabled != null) {
+            stSet.quickSwapEnabled = !!data.quickSwapEnabled;
+            var qsEl = $('quickswap-toggle');
+            if (qsEl) qsEl.checked = stSet.quickSwapEnabled;
+          }
+          if (data.quickSwapTool != null) {
+            stSet.quickSwapTool = String(data.quickSwapTool);
+            var qstEl = $('quickswap-tool');
+            if (qstEl) qstEl.value = stSet.quickSwapTool;
+          }
+          if (data.maxHistory != null) {
+            stSet.maxHistory = Math.max(10, Math.min(200, Number(data.maxHistory) || 80));
+          }
+          if (data.wheelSensitivity != null) {
+            stSet.wheelSensitivity = Math.max(0.2, Math.min(3, Number(data.wheelSensitivity) || 1));
+          }
+          if (data.viewRotateEnabled != null) {
+            stSet.viewRotateEnabled = !!data.viewRotateEnabled;
+          }
+          if (data.viewRotateInvert != null) {
+            stSet.viewRotateInvert = !!data.viewRotateInvert;
+          }
+          if (data.viewRotateStep != null) {
+            stSet.viewRotateStep = Math.max(1, Math.min(45, Number(data.viewRotateStep) || 5));
+          }
+          if (data.viewRotatePivot != null) {
+            stSet.viewRotatePivot = data.viewRotatePivot === 'center' ? 'center' : 'cursor';
+          }
+          invalidateSceneCaches();
+          redraw();
+          postState();
         }
         break;
       case 'ping':

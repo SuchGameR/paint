@@ -156,19 +156,20 @@
         </div>
     </div>
 
-    <!-- APP CONTEXT MENU — カテゴリ別ショートカットメニュー (menu-dd 風) -->
-    <div id="app-ctx-menu" class="ctx-dropdown fixed z-[180] hidden" style="min-width:220px;">
+    <!-- APP CONTEXT MENU — メインナビゲーション menu-dd と完全統一のドロップダウン -->
+    <div id="app-ctx-menu" class="ctx-dropdown fixed z-[180] hidden">
         <!-- 編集 -->
         <div class="ctx-category">
-            <span class="ctx-category-label">編集</span>
+            <span class="ctx-cat-label">編集</span>
             <button data-ctx="copy"><i class="fa-regular fa-copy ctx-icon"></i>コピー<kbd>Ctrl+C</kbd></button>
             <button data-ctx="paste"><i class="fa-regular fa-clipboard ctx-icon"></i>貼り付け<kbd>Ctrl+V</kbd></button>
             <button data-ctx="duplicate"><i class="fa-regular fa-clone ctx-icon"></i>複製<kbd>Ctrl+D</kbd></button>
+            <button data-ctx="select-all"><i class="fa-solid fa-object-group ctx-icon"></i>すべて選択<kbd>Ctrl+A</kbd></button>
         </div>
         <div class="ctx-sep"></div>
-        <!-- オブジェクト操作 -->
+        <!-- グループ / 配置 -->
         <div class="ctx-category" data-ctx-needs="selection">
-            <span class="ctx-category-label">オブジェクト</span>
+            <span class="ctx-cat-label">オブジェクト</span>
             <button data-ctx="group" data-ctx-needs="multi"><i class="fa-solid fa-object-group ctx-icon"></i>グループ化<kbd>Ctrl+G</kbd></button>
             <button data-ctx="ungroup" data-ctx-needs="group"><i class="fa-solid fa-object-ungroup ctx-icon"></i>グループ解除<kbd>Ctrl+Shift+G</kbd></button>
             <button data-ctx="bring-front"><i class="fa-solid fa-layer-group ctx-icon"></i>最前面へ</button>
@@ -177,26 +178,37 @@
             <button data-ctx="send-back"><i class="fa-solid fa-layer-group fa-flip-vertical ctx-icon"></i>最背面へ</button>
         </div>
         <div class="ctx-sep" data-ctx-needs="selection"></div>
-        <!-- 変換 -->
+        <!-- 変形 -->
         <div class="ctx-category" data-ctx-needs="selection">
-            <span class="ctx-category-label">変換</span>
-            <button data-ctx="to-raster"><i class="fa-solid fa-image ctx-icon"></i>ラスターに変換</button>
-            <button data-ctx="to-vector"><i class="fa-solid fa-bezier-curve ctx-icon"></i>ベクターに変換</button>
+            <span class="ctx-cat-label">変形</span>
+            <button data-ctx="flip-h"><i class="fa-solid fa-left-right ctx-icon"></i>左右反転</button>
+            <button data-ctx="flip-v"><i class="fa-solid fa-up-down ctx-icon"></i>上下反転</button>
+            <button data-ctx="rotate-cw"><i class="fa-solid fa-rotate-right ctx-icon"></i>90° 回転<kbd>Ctrl+Shift+R</kbd></button>
+            <button data-ctx="reset-transform"><i class="fa-solid fa-arrows-to-dot ctx-icon"></i>変形をリセット</button>
         </div>
         <div class="ctx-sep" data-ctx-needs="selection"></div>
-        <!-- 効果 -->
+        <!-- マスク -->
         <div class="ctx-category" data-ctx-needs="selection">
-            <span class="ctx-category-label">効果</span>
+            <span class="ctx-cat-label">マスク</span>
+            <button data-ctx="clip-mask"><i class="fa-solid fa-crop-simple ctx-icon"></i>クリッピングマスク</button>
+            <button data-ctx="release-mask"><i class="fa-solid fa-expand ctx-icon"></i>マスクを解除</button>
+        </div>
+        <div class="ctx-sep" data-ctx-needs="selection"></div>
+        <!-- 変換 / 効果 -->
+        <div class="ctx-category" data-ctx-needs="selection">
+            <span class="ctx-cat-label">変換 / 効果</span>
+            <button data-ctx="to-raster"><i class="fa-solid fa-image ctx-icon"></i>ラスターに変換</button>
+            <button data-ctx="to-vector"><i class="fa-solid fa-bezier-curve ctx-icon"></i>ベクターに変換</button>
             <button data-ctx="effect-more"><i class="fa-solid fa-wand-magic-sparkles ctx-icon"></i>エフェクトモア…</button>
         </div>
         <div class="ctx-sep"></div>
-        <!-- 書き出し -->
+        <!-- 書き出し / その他 -->
         <div class="ctx-category">
-            <span class="ctx-category-label">書き出し</span>
+            <span class="ctx-cat-label">その他</span>
             <button data-ctx="export-region"><i class="fa-solid fa-crop ctx-icon"></i>範囲を書き出し…</button>
+            <button data-ctx="settings"><i class="fa-solid fa-gear ctx-icon"></i>設定…</button>
         </div>
         <div class="ctx-sep" data-ctx-needs="selection"></div>
-        <!-- 危険操作 -->
         <div class="ctx-category" data-ctx-needs="selection">
             <button data-ctx="delete" class="ctx-danger"><i class="fa-regular fa-trash-can ctx-icon"></i>削除<kbd>Del</kbd></button>
         </div>

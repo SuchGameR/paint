@@ -64,9 +64,34 @@
       return;
     }
     if (action === 'select-all') { key('a', { ctrlKey: true }); return; }
+    if (action === 'invert-sel') {
+      var stInv = getState();
+      if (stInv && Array.isArray(stInv.objects)) {
+        var nextSel = new Set();
+        stInv.objects.forEach(function (o) {
+          if (o && !stInv.selectedIds.has(o.id)) nextSel.add(o.id);
+        });
+        stInv.selectedIds = nextSel;
+        redraw();
+      }
+      return;
+    }
     if (action === 'deselect') {
       var st = getState();
       if (st) { st.selectedIds = new Set(); redraw(); }
+      return;
+    }
+    if (action === 'rotate-cw' && typeof window.__VP_ROTATE_SELECTION === 'function') { window.__VP_ROTATE_SELECTION(90); return; }
+    if (action === 'rotate-ccw' && typeof window.__VP_ROTATE_SELECTION === 'function') { window.__VP_ROTATE_SELECTION(-90); return; }
+    if (action === 'reset-transform' && typeof window.__VP_RESET_TRANSFORM === 'function') { window.__VP_RESET_TRANSFORM(); return; }
+    if (action === 'clear-effects') {
+      var stEf = getState();
+      if (stEf && Array.isArray(stEf.objects) && stEf.selectedIds) {
+        stEf.objects.forEach(function (o) {
+          if (o && stEf.selectedIds.has(o.id)) { delete o.effectMore; delete o.blur; delete o.shadow; }
+        });
+        redraw();
+      }
       return;
     }
     if (action === 'cut') { key('x', { ctrlKey: true }); return; }

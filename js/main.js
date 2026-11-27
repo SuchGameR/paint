@@ -118,8 +118,8 @@
             const chunks = ensurePaintLayer();
             if (!chunks.size) return;
             const drawTile = (tile, cx, cy) => {
-                if (targetCtx === ctx) {
-                    // Snap tile edges to device pixels when rendering directly onto screen canvas to eliminate chunk seams
+                if (targetCtx === ctx && !(state.viewRotation)) {
+                    // Snap tile edges to device pixels when rendering directly onto screen canvas (unrotated) to eliminate chunk seams
                     const dpr = state.dpr || 1;
                     const x0 = Math.round((cx * PAINT_CHUNK_SIZE * state.zoom + state.panX) * dpr);
                     const y0 = Math.round((cy * PAINT_CHUNK_SIZE * state.zoom + state.panY) * dpr);
@@ -130,7 +130,8 @@
                     targetCtx.drawImage(tile.canvas, 0, 0, PAINT_CHUNK_SIZE, PAINT_CHUNK_SIZE, x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
                     targetCtx.restore();
                 } else {
-                    targetCtx.drawImage(tile.canvas, cx * PAINT_CHUNK_SIZE, cy * PAINT_CHUNK_SIZE);
+                    const bleed = targetCtx === ctx ? 0.5 / Math.max(state.zoom, 0.1) : 0;
+                    targetCtx.drawImage(tile.canvas, cx * PAINT_CHUNK_SIZE, cy * PAINT_CHUNK_SIZE, PAINT_CHUNK_SIZE + bleed, PAINT_CHUNK_SIZE + bleed);
                 }
             };
             if (!viewport) {
@@ -425,10 +426,40 @@
 
         // ===== COORDS =====
         function screenToWorld(sx, sy) {
-            return { x: (sx - state.panX) / state.zoom, y: (sy - state.panY) / state.zoom };
+            const rot = ((state.viewRotation || 0) * Math.PI) / 180;
+            let px = sx, py = sy;
+            if (rot) {
+                const cx = window.innerWidth / 2;
+                const cy = window.innerHeight / 2;
+                const dx = sx - cx, dy = sy - cy;
+                const c = Math.cos(-rot), s = Math.sin(-rot);
+                px = cx + dx * c - dy * s;
+                py = cy + dx * s + dy * c;
+            }
+            return { x: (px - state.panX) / state.zoom, y: (py - state.panY) / state.zoom };
         }
+        function applyCameraTransform(targetCtx) {
+            targetCtx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+            const viewRot = ((state.viewRotation || 0) * Math.PI) / 180;
+            if (viewRot) {
+                targetCtx.translate(window.innerWidth / 2, window.innerHeight / 2);
+                targetCtx.rotate(viewRot);
+                targetCtx.translate(-window.innerWidth / 2, -window.innerHeight / 2);
+            }
+            targetCtx.translate(state.panX, state.panY);
+            targetCtx.scale(state.zoom, state.zoom);
+        }
+
         function worldToScreen(wx, wy) {
-            return { x: wx * state.zoom + state.panX, y: wy * state.zoom + state.panY };
+            const px = wx * state.zoom + state.panX;
+            const py = wy * state.zoom + state.panY;
+            const rot = ((state.viewRotation || 0) * Math.PI) / 180;
+            if (!rot) return { x: px, y: py };
+            const cx = window.innerWidth / 2;
+            const cy = window.innerHeight / 2;
+            const dx = px - cx, dy = py - cy;
+            const c = Math.cos(rot), s = Math.sin(rot);
+            return { x: cx + dx * c - dy * s, y: cy + dx * s + dy * c };
         }
 
         // ===== RENDER =====
@@ -451,9 +482,19 @@
 
             if (state.gridMode === 'off') { ctx.restore(); return; }
 
+            const viewRot = ((state.viewRotation || 0) * Math.PI) / 180;
+            if (viewRot) {
+                ctx.translate(w / 2, h / 2);
+                ctx.rotate(viewRot);
+                ctx.translate(-w / 2, -h / 2);
+            }
             const step = 40 * state.zoom;
-            const ox = ((state.panX % step) + step) % step;
-            const oy = ((state.panY % step) + step) % step;
+            const diag = Math.hypot(w, h);
+            const pad = viewRot ? diag : 0;
+            const ox = Math.floor((-pad - state.panX) / step) * step + state.panX;
+            const oy = Math.floor((-pad - state.panY) / step) * step + state.panY;
+            const endX = w + pad;
+            const endY = h + pad;
             const dark = state.canvasBg === '#0A0A0A';
             ctx.strokeStyle = dark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.06)';
             ctx.fillStyle = dark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.12)';
@@ -461,13 +502,13 @@
 
             if (state.gridMode === 'grid') {
                 ctx.beginPath();
-                for (let x = ox; x <= w; x += step) { ctx.moveTo(x, 0); ctx.lineTo(x, h); }
-                for (let y = oy; y <= h; y += step) { ctx.moveTo(0, y); ctx.lineTo(w, y); }
+                for (let x = ox; x <= endX; x += step) { ctx.moveTo(x, -pad); ctx.lineTo(x, endY); }
+                for (let y = oy; y <= endY; y += step) { ctx.moveTo(-pad, y); ctx.lineTo(endX, y); }
                 ctx.stroke();
             } else {
                 const r = Math.min(1.2 * state.zoom, 1.6);
-                for (let x = ox; x <= w; x += step) {
-                    for (let y = oy; y <= h; y += step) {
+                for (let x = ox; x <= endX; x += step) {
+                    for (let y = oy; y <= endY; y += step) {
                         ctx.beginPath();
                         ctx.arc(x, y, r, 0, Math.PI * 2);
                         ctx.fill();
@@ -501,13 +542,20 @@
         }
 
         function worldViewport() {
-            const pad = 80 / Math.max(state.zoom, 0.01);
-            const a = screenToWorld(-pad, -pad);
-            const b = screenToWorld(window.innerWidth + pad, window.innerHeight + pad);
-            return {
-                x: Math.min(a.x, b.x), y: Math.min(a.y, b.y),
-                w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y)
-            };
+            const pad = 80;
+            const w = window.innerWidth, h = window.innerHeight;
+            const corners = [
+                screenToWorld(-pad, -pad),
+                screenToWorld(w + pad, -pad),
+                screenToWorld(-pad, h + pad),
+                screenToWorld(w + pad, h + pad)
+            ];
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            corners.forEach(pt => {
+                if (pt.x < minX) minX = pt.x; if (pt.y < minY) minY = pt.y;
+                if (pt.x > maxX) maxX = pt.x; if (pt.y > maxY) maxY = pt.y;
+            });
+            return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
         }
         function boundsIntersect(a, b) {
             if (!a || !b) return true;
@@ -523,6 +571,39 @@
             ctx.translate(cx, cy);
             ctx.rotate((rot * Math.PI) / 180);
             ctx.translate(-cx, -cy);
+        }
+
+        function apply3DProjection(ctx, obj, layer) {
+            const layerIs3D = !!(layer && layer.is3D);
+            const z = (layerIs3D ? (layer.depthZ || 0) : 0) + (obj.depthZ || 0);
+            const rxDeg = (layerIs3D ? (layer.rotateX || 0) : 0) + (obj.tiltX || 0);
+            const ryDeg = (layerIs3D ? (layer.rotateY || 0) : 0) + (obj.tiltY || 0);
+            if (!z && !rxDeg && !ryDeg) return;
+            const b = getBounds(obj);
+            const cx = b ? (b.x + b.w / 2) : (state.canvasWidth ? state.canvasWidth / 2 : 0);
+            const cy = b ? (b.y + b.h / 2) : (state.canvasHeight ? state.canvasHeight / 2 : 0);
+            const persp = Math.max(200, (layer && layer.perspective) || 900);
+            const pScale = Math.max(0.15, Math.min(3.5, persp / Math.max(120, persp + z)));
+            const rx = (rxDeg * Math.PI) / 180;
+            const ry = (ryDeg * Math.PI) / 180;
+            const sx = Math.cos(ry) * pScale;
+            const sy = Math.cos(rx) * pScale;
+            const skewX = Math.sin(ry) * 0.35;
+            const skewY = Math.sin(rx) * 0.35;
+            const shiftX = (layerIs3D && state.canvasWidth) ? (cx - state.canvasWidth / 2) * (pScale - 1) : 0;
+            const shiftY = (layerIs3D && state.canvasHeight) ? (cy - state.canvasHeight / 2) * (pScale - 1) : 0;
+            ctx.translate(cx + shiftX, cy + shiftY);
+            ctx.transform(sx, skewY, skewX, sy, 0, 0);
+            ctx.translate(-cx, -cy);
+        }
+
+        function applyStrokeDashAndCap(ctx, obj) {
+            const sw = obj.strokeWidth || 1;
+            ctx.lineCap = obj.strokeCap || 'round';
+            ctx.lineJoin = obj.strokeJoin || 'round';
+            if (obj.strokeDash === 'dashed') ctx.setLineDash([Math.max(4, sw * 2.5), Math.max(3, sw * 1.5)]);
+            else if (obj.strokeDash === 'dotted') ctx.setLineDash([Math.max(1, sw * 0.5), Math.max(3, sw * 1.5)]);
+            else ctx.setLineDash([]);
         }
         function applyMaskClip(ctx, mask) {
             if (!mask) return;
@@ -582,10 +663,11 @@
         }
         function drawObject(obj) {
             if (!obj) return;
+            if (!obj || obj.visible === false) return;
             const layer = state.layers.find(l => l.id === obj.layerId);
             if (layer && !layer.visible) return;
             // viewport culling (skip offscreen unless selected)
-            if (!state.selectedIds.has(obj.id)) {
+            if (!state.selectedIds.has(obj.id) && !(layer && layer.is3D) && !obj.depthZ && !obj.extrudeDepth) {
                 const b = obj.rotation ? getRotatedBounds(obj) : getBounds(obj);
                 const vp = state._vp || worldViewport();
                 if (b && !boundsIntersect(b, vp)) return;
@@ -596,7 +678,6 @@
             if (obj.maskId) {
                 const mask = state.objects.find(o => o.id === obj.maskId);
                 if (mask) {
-                    // Use nested save so we can clip in rotated mask space then continue
                     const m = ctx.getTransform();
                     applyObjectRotation(ctx, mask);
                     ctx.beginPath();
@@ -612,118 +693,156 @@
                         if (mb) roundRectPath(ctx, mb.x, mb.y, mb.w, mb.h, mask.cornerRadius || 0);
                     }
                     ctx.clip();
-                    // Reset to pre-mask-rotation transform while keeping clip
                     ctx.setTransform(m.a, m.b, m.c, m.d, m.e, m.f);
                 }
             }
+            // 3D Layer & Object 3D Projection
+            apply3DProjection(ctx, obj, layer);
             // Object rotation (after mask clip so rotated content is clipped correctly)
             applyObjectRotation(ctx, obj);
             if (obj.blur) {
                 ctx.filter = `blur(${obj.blur}px)`;
             }
-            ctx.strokeStyle = obj.color;
-            ctx.fillStyle = obj.fill || obj.color;
-            const sw = obj.strokeWidth || 1;
-            ctx.lineWidth = Math.max(sw, 0.75 / Math.max(state.zoom, 0.001));
-            ctx.lineCap = 'round';
-            ctx.lineJoin = 'round';
+            const strokeOn = obj.strokeEnabled !== false && (obj.strokeWidth == null || obj.strokeWidth > 0);
+            ctx.strokeStyle = obj.color || '#171717';
+            ctx.fillStyle = obj.fill || obj.color || '#171717';
+            const sw = strokeOn ? (obj.strokeWidth || 1) : 0;
+            ctx.lineWidth = strokeOn ? Math.max(sw, 0.75 / Math.max(state.zoom, 0.001)) : 0;
+            applyStrokeDashAndCap(ctx, obj);
             ctx.miterLimit = 2;
             ctx.imageSmoothingEnabled = true;
             ctx.globalAlpha = obj.opacity ?? 1;
-            if (obj.soft) {
-                ctx.shadowBlur = obj.strokeWidth * 0.5;
+            if (obj.shadowEnabled) {
+                ctx.shadowColor = obj.shadowColor || 'rgba(0,0,0,0.55)';
+                ctx.shadowBlur = obj.shadowBlur != null ? obj.shadowBlur : 14;
+                ctx.shadowOffsetX = obj.shadowOffsetX != null ? obj.shadowOffsetX : 6;
+                ctx.shadowOffsetY = obj.shadowOffsetY != null ? obj.shadowOffsetY : 8;
+            } else if (obj.soft) {
+                ctx.shadowBlur = (obj.strokeWidth || 2) * 0.5;
                 ctx.shadowColor = obj.color;
             }
             const selected = state.selectedIds.has(obj.id);
 
-            if (obj.type === 'path' && obj.points && obj.points.length) {
-                if (obj.fill || obj.closed) {
-                    ctx.beginPath();
-                    ctx.moveTo(obj.points[0].x, obj.points[0].y);
-                    for (let i = 1; i < obj.points.length; i++) ctx.lineTo(obj.points[i].x, obj.points[i].y);
-                    if (obj.closed) ctx.closePath();
-                    if (obj.fill) { ctx.fillStyle = obj.fill; ctx.fill(); }
-                    if (obj.strokeWidth) ctx.stroke();
-                } else {
-                    drawBrushStroke(ctx, obj);
-                }
-            } else if (obj.type === 'bezier' && obj.anchors) {
-                drawBezier(ctx, obj);
-            } else if (obj.type === 'image' && obj.src) {
-                if (!obj._img) {
-                    obj._img = new Image();
-                    obj._img.src = obj.src;
-                    obj._img.onload = () => render();
-                }
-                if (obj._img.complete) {
-                    ctx.globalAlpha = obj.opacity != null ? obj.opacity : 1;
-                    ctx.drawImage(obj._img, obj.x, obj.y, obj.w, obj.h);
-                }
-            } else if (obj.type === 'rect' || obj.type === 'roundrect') {
-                const r = obj.cornerRadius || (obj.type === 'roundrect' ? Math.min(Math.abs(obj.w), Math.abs(obj.h)) * 0.15 : 0);
-                ctx.beginPath();
-                roundRectPath(ctx, obj.x, obj.y, obj.w, obj.h, r);
-                if (obj.fill) ctx.fill();
-                ctx.stroke();
-            } else if (obj.type === 'circle') {
-                const cx = obj.x + (obj.w || 0) / 2, cy = obj.y + (obj.h || 0) / 2;
-                const rx = Math.max(0.5, Math.abs(obj.w || 0) / 2), ry = Math.max(0.5, Math.abs(obj.h || obj.w || 0) / 2);
-                ctx.beginPath();
-                ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-                if (obj.fill) ctx.fill();
-                if (obj.strokeWidth !== 0) ctx.stroke();
-            } else if (obj.type === 'triangle' || obj.type === 'star' || obj.type === 'hexagon' || obj.type === 'polygon') {
-                let pts = [];
-                const cx = obj.x + (obj.w || 0) / 2, cy = obj.y + (obj.h || 0) / 2;
-                const rx = Math.abs(obj.w || 0) / 2, ry = Math.abs(obj.h || 0) / 2;
-                if (obj.type === 'triangle') {
-                    pts = [{ x: cx, y: obj.y }, { x: obj.x + obj.w, y: obj.y + obj.h }, { x: obj.x, y: obj.y + obj.h }];
-                } else if (obj.type === 'star') {
-                    pts = starPoints(cx, cy, Math.max(rx, ry), Math.max(rx, ry) * 0.4, 5);
-                } else {
-                    const sides = obj.type === 'polygon' ? Math.max(3, Math.round(obj.sides || 5)) : 6;
-                    for (let i = 0; i < sides; i++) {
-                        const a = (i / sides) * Math.PI * 2 - Math.PI / 2;
-                        pts.push({ x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry });
+            function renderShapeGeometry(isExtrudePass) {
+                if (obj.type === 'path' && obj.points && obj.points.length) {
+                    if (obj.fill || obj.closed) {
+                        ctx.beginPath();
+                        ctx.moveTo(obj.points[0].x, obj.points[0].y);
+                        for (let i = 1; i < obj.points.length; i++) ctx.lineTo(obj.points[i].x, obj.points[i].y);
+                        if (obj.closed) ctx.closePath();
+                        if (obj.fill) { if (!isExtrudePass) ctx.fillStyle = obj.fill; ctx.fill(); }
+                        if (strokeOn && sw > 0) ctx.stroke();
+                    } else if (!isExtrudePass) {
+                        drawBrushStroke(ctx, obj);
                     }
-                }
-                ctx.beginPath();
-                pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
-                ctx.closePath();
-                if (obj.fill) ctx.fill();
-                ctx.stroke();
-            } else if (obj.type === 'line' || obj.type === 'arrow') {
-                ctx.beginPath();
-                ctx.moveTo(obj.x1, obj.y1);
-                ctx.lineTo(obj.x2, obj.y2);
-                ctx.stroke();
-                if (obj.type === 'arrow') {
-                    const angle = Math.atan2(obj.y2 - obj.y1, obj.x2 - obj.x1);
-                    const head = Math.max(10, obj.strokeWidth * 2.2);
+                } else if (obj.type === 'bezier' && obj.anchors) {
+                    drawBezier(ctx, obj);
+                } else if (obj.type === 'image' && obj.src) {
+                    if (!obj._img) {
+                        obj._img = new Image();
+                        obj._img.src = obj.src;
+                        obj._img.onload = () => render();
+                    }
+                    if (obj._img.complete) {
+                        ctx.globalAlpha = obj.opacity != null ? obj.opacity : 1;
+                        ctx.drawImage(obj._img, obj.x, obj.y, obj.w, obj.h);
+                    }
+                } else if (obj.type === 'rect' || obj.type === 'roundrect') {
+                    const r = obj.cornerRadius || (obj.type === 'roundrect' ? Math.min(Math.abs(obj.w), Math.abs(obj.h)) * 0.15 : 0);
                     ctx.beginPath();
-                    ctx.moveTo(obj.x2, obj.y2);
-                    ctx.lineTo(obj.x2 - head * Math.cos(angle - 0.4), obj.y2 - head * Math.sin(angle - 0.4));
-                    ctx.moveTo(obj.x2, obj.y2);
-                    ctx.lineTo(obj.x2 - head * Math.cos(angle + 0.4), obj.y2 - head * Math.sin(angle + 0.4));
-                    ctx.stroke();
-                }
-            } else if (obj.type === 'text') {
-                const ff = obj.fontFamily || 'Inter';
-                const fw = obj.fontWeight || '400';
-                const fs = obj.fontSize || 22;
-                ctx.font = `${fw} ${fs}px ${ff}, system-ui, sans-serif`;
-                ctx.textBaseline = 'alphabetic';
-                const textScaleX = obj.scaleX || 1;
-                if (textScaleX !== 1) {
+                    roundRectPath(ctx, obj.x, obj.y, obj.w, obj.h, r);
+                    if (obj.fill) ctx.fill();
+                    if (strokeOn && sw > 0) ctx.stroke();
+                } else if (obj.type === 'circle') {
+                    const cx = obj.x + (obj.w || 0) / 2, cy = obj.y + (obj.h || 0) / 2;
+                    const rx = Math.max(0.5, Math.abs(obj.w || 0) / 2), ry = Math.max(0.5, Math.abs(obj.h || obj.w || 0) / 2);
+                    ctx.beginPath();
+                    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+                    if (obj.fill) ctx.fill();
+                    if (strokeOn && sw > 0) ctx.stroke();
+                } else if (obj.type === 'triangle' || obj.type === 'star' || obj.type === 'hexagon' || obj.type === 'polygon') {
+                    let pts = [];
+                    const cx = obj.x + (obj.w || 0) / 2, cy = obj.y + (obj.h || 0) / 2;
+                    const rx = Math.abs(obj.w || 0) / 2, ry = Math.abs(obj.h || 0) / 2;
+                    if (obj.type === 'triangle') {
+                        pts = [{ x: cx, y: obj.y }, { x: obj.x + obj.w, y: obj.y + obj.h }, { x: obj.x, y: obj.y + obj.h }];
+                    } else if (obj.type === 'star') {
+                        pts = starPoints(cx, cy, Math.max(rx, ry), Math.max(rx, ry) * 0.4, 5);
+                    } else {
+                        const sides = obj.type === 'polygon' ? Math.max(3, Math.round(obj.sides || 5)) : 6;
+                        for (let i = 0; i < sides; i++) {
+                            const a = (i / sides) * Math.PI * 2 - Math.PI / 2;
+                            pts.push({ x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry });
+                        }
+                    }
+                    ctx.beginPath();
+                    pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+                    ctx.closePath();
+                    if (obj.fill) ctx.fill();
+                    if (strokeOn && sw > 0) ctx.stroke();
+                } else if (obj.type === 'line' || obj.type === 'arrow') {
+                    ctx.beginPath();
+                    ctx.moveTo(obj.x1, obj.y1);
+                    ctx.lineTo(obj.x2, obj.y2);
+                    if (strokeOn && sw > 0) ctx.stroke();
+                    if (obj.type === 'arrow' && strokeOn && sw > 0) {
+                        const angle = Math.atan2(obj.y2 - obj.y1, obj.x2 - obj.x1);
+                        const head = Math.max(10, sw * 2.2);
+                        ctx.beginPath();
+                        ctx.moveTo(obj.x2, obj.y2);
+                        ctx.lineTo(obj.x2 - head * Math.cos(angle - 0.4), obj.y2 - head * Math.sin(angle - 0.4));
+                        ctx.moveTo(obj.x2, obj.y2);
+                        ctx.lineTo(obj.x2 - head * Math.cos(angle + 0.4), obj.y2 - head * Math.sin(angle + 0.4));
+                        ctx.stroke();
+                    }
+                } else if (obj.type === 'text') {
+                    const ff = obj.fontFamily || 'Inter';
+                    const fw = obj.fontWeight || '400';
+                    const fs = obj.fontSize || 22;
+                    ctx.font = `${fw} ${fs}px ${ff}, system-ui, sans-serif`;
+                    ctx.textBaseline = 'alphabetic';
+                    const textScaleX = obj.scaleX || 1;
                     ctx.save();
-                    ctx.translate(obj.x, obj.y);
-                    ctx.scale(textScaleX, 1);
-                    ctx.fillText(obj.text, 0, 0);
+                    if (textScaleX !== 1) {
+                        ctx.translate(obj.x, obj.y);
+                        ctx.scale(textScaleX, 1);
+                        if (obj.strokeText && strokeOn && sw > 0) ctx.strokeText(obj.text, 0, 0);
+                        ctx.fillText(obj.text, 0, 0);
+                    } else {
+                        if (obj.strokeText && strokeOn && sw > 0) ctx.strokeText(obj.text, obj.x, obj.y);
+                        ctx.fillText(obj.text, obj.x, obj.y);
+                    }
                     ctx.restore();
-                } else {
-                    ctx.fillText(obj.text, obj.x, obj.y);
                 }
             }
+
+            // 3D Extrude pass (立体押し出し)
+            const extDepth = Math.max(0, Math.min(80, Math.round(obj.extrudeDepth || 0)));
+            if (extDepth > 0 && obj.type !== 'group') {
+                const extColor = obj.extrudeColor || '#1e293b';
+                const steps = Math.min(24, extDepth);
+                const dx = (obj.extrudeX != null ? obj.extrudeX : 0.7);
+                const dy = (obj.extrudeY != null ? obj.extrudeY : 0.7);
+                ctx.save();
+                ctx.fillStyle = extColor;
+                ctx.strokeStyle = extColor;
+                for (let s = steps; s >= 1; s--) {
+                    ctx.save();
+                    const off = (s / steps) * extDepth;
+                    ctx.translate(off * dx, off * dy);
+                    if (s === steps && obj.shadowEnabled) {
+                        // shadow only on furthest extrude slice
+                    } else {
+                        ctx.shadowBlur = 0;
+                        ctx.shadowColor = 'transparent';
+                    }
+                    renderShapeGeometry(true);
+                    ctx.restore();
+                }
+                ctx.restore();
+            }
+
+            renderShapeGeometry(false);
 
             if (selected) {
                 // Handles must not inherit blur filter
@@ -906,13 +1025,23 @@ return null;
             }, bounds);
         }
 
-        // Draw/hit order must follow layer stacking (index 0 = bottom), then object order.
+        // Draw/hit order must follow layer stacking (index 0 = bottom) + 3D depthZ + object order.
         function orderedSceneEntries(entries) {
             if (!entries || entries.length < 2) return entries || [];
-            if (!state.layers || state.layers.length < 2) return entries;
             const rank = new Map();
-            state.layers.forEach((layer, index) => rank.set(layer.id, index));
+            const layerMap = new Map();
+            (state.layers || []).forEach((layer, index) => {
+                rank.set(layer.id, index);
+                layerMap.set(layer.id, layer);
+            });
             entries.sort((a, b) => {
+                const laObj = layerMap.get(a.obj.layerId);
+                const lbObj = layerMap.get(b.obj.layerId);
+                const za = (laObj && laObj.is3D ? (laObj.depthZ || 0) : 0) + (a.obj.depthZ || 0);
+                const zb = (lbObj && lbObj.is3D ? (lbObj.depthZ || 0) : 0) + (b.obj.depthZ || 0);
+                if (laObj && lbObj && (laObj.is3D || lbObj.is3D) && za !== zb) {
+                    return zb - za; // 大きい depthZ が奥（先に描画）
+                }
                 const la = rank.has(a.obj.layerId) ? rank.get(a.obj.layerId) : 0;
                 const lb = rank.has(b.obj.layerId) ? rank.get(b.obj.layerId) : 0;
                 return la - lb || a.order - b.order;
@@ -952,6 +1081,12 @@ return null;
             ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
             ctx.imageSmoothingEnabled = true;
             if (ctx.imageSmoothingQuality) ctx.imageSmoothingQuality = 'high';
+            const viewRot = ((state.viewRotation || 0) * Math.PI) / 180;
+            if (viewRot) {
+                ctx.translate(window.innerWidth / 2, window.innerHeight / 2);
+                ctx.rotate(viewRot);
+                ctx.translate(-window.innerWidth / 2, -window.innerHeight / 2);
+            }
             ctx.translate(state.panX, state.panY);
             ctx.scale(state.zoom, state.zoom);
             // raster paint layer under vectors
@@ -1227,18 +1362,60 @@ return null;
 
 
 
+        function hexToHslArr(hex) {
+            let h = String(hex || '#000000').replace('#', '');
+            if (h.length === 3) h = h.split('').map(c => c + c).join('');
+            const r = parseInt(h.slice(0, 2), 16) / 255 || 0;
+            const g = parseInt(h.slice(2, 4), 16) / 255 || 0;
+            const b = parseInt(h.slice(4, 6), 16) / 255 || 0;
+            const max = Math.max(r, g, b), min = Math.min(r, g, b);
+            const l = (max + min) / 2;
+            let hue = 0, s = 0;
+            if (max !== min) {
+                const d = max - min;
+                s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+                if (max === r) hue = (g - b) / d + (g < b ? 6 : 0);
+                else if (max === g) hue = (b - r) / d + 2;
+                else hue = (r - g) / d + 4;
+                hue *= 60;
+            }
+            return [hue, s * 100, l * 100];
+        }
+
         function stampPaintBrush(wx, wy, last, pressure) {
             ensurePaintLayer();
             if (state.pixelSnap) {
                 wx = Math.round(wx);
                 wy = Math.round(wy);
             }
+            const cfg = state.brushConfig || {};
             const press = pressure != null ? pressure : 1;
-            const width = pressureWidth(state.strokeWidth || 8, press);
+            const pSizeAmt = cfg.pressureSize != null ? cfg.pressureSize : 1;
+            const pOpacAmt = cfg.pressureOpacity != null ? cfg.pressureOpacity : 0;
+            const effPressSize = state.pressureEnabled !== false ? (1 - pSizeAmt + pSizeAmt * press) : 1;
+            const effPressOpac = state.pressureEnabled !== false ? (1 - pOpacAmt + pOpacAmt * press) : 1;
+
+            const baseW = (state.strokeWidth || 8) * (cfg.sizeScale != null ? cfg.sizeScale : 1);
+            const width = Math.max(0.5, baseW * effPressSize);
             const lastWidth = last && last.w ? last.w : width;
             const r = Math.max(0.5, width / 2);
             const preset = state.paintPreset || 'pen';
-            const padding = Math.max(r, lastWidth / 2) + 8;
+            const hard = cfg.hardness != null ? cfg.hardness : (state.hardness != null ? state.hardness : 1);
+            const flow = cfg.flow != null ? cfg.flow : 1;
+            const spacingPct = Math.max(0.05, cfg.spacing != null ? cfg.spacing : 0.18);
+            const scatter = cfg.scatter != null ? cfg.scatter : (preset === 'spray' ? 0.7 : 0);
+            const sizeJitter = cfg.sizeJitter != null ? cfg.sizeJitter : (cfg.jitter || 0);
+            const opacityJitter = cfg.opacityJitter != null ? cfg.opacityJitter : 0;
+            const angleJitter = cfg.angleJitter != null ? cfg.angleJitter : 0;
+            const hueJitter = cfg.hueJitter != null ? cfg.hueJitter : 0;
+            const roundness = Math.max(0.08, Math.min(1, cfg.roundness != null ? cfg.roundness : 1));
+            const baseAngle = ((cfg.angle || 0) * Math.PI) / 180;
+            const followDir = !!cfg.followDirection;
+            const tipShape = cfg.tipShape || (cfg.pixel || preset === 'pixel' ? 'square' : 'round');
+            const blendMode = cfg.blend || 'source-over';
+
+            const scatterMargin = scatter * width * 1.2;
+            const padding = Math.max(r, lastWidth / 2) + scatterMargin + 10;
             const minX = Math.min(wx, last ? last.x : wx) - padding;
             const minY = Math.min(wy, last ? last.y : wy) - padding;
             const maxX = Math.max(wx, last ? last.x : wx) + padding;
@@ -1248,75 +1425,123 @@ return null;
             const maxCX = Math.floor(maxX / PAINT_CHUNK_SIZE);
             const maxCY = Math.floor(maxY / PAINT_CHUNK_SIZE);
 
-            // Precompute stamps/spray dots once outside chunk loop so chunk boundaries match identically
+            const useAdvancedStamps = !!(
+                cfg.tipShape || scatter > 0 || sizeJitter > 0 || opacityJitter > 0 ||
+                angleJitter > 0 || hueJitter > 0 || roundness < 0.99 || hard < 0.96 ||
+                flow < 0.96 || followDir || preset === 'airbrush' || preset === 'watercolor' ||
+                preset === 'spray' || preset === 'pixel' || preset === 'charcoal' || preset === 'crayon'
+            );
+
+            // Precompute stamps outside chunk loop so chunk boundaries match identically
             let precomputedStamps = null;
-            if (last && (preset === 'airbrush' || preset === 'watercolor' || preset === 'spray' || preset === 'pixel')) {
+            if (useAdvancedStamps) {
                 precomputedStamps = [];
-                const dist = Math.hypot(wx - last.x, wy - last.y);
-                const stepLen = preset === 'pixel' ? Math.max(1, Math.round(width) * 0.5) : Math.max(r * 0.55, 1);
-                const steps = Math.max(1, Math.ceil(dist / stepLen));
-                for (let i = 1; i <= steps; i++) {
-                    const t = i / steps;
-                    const x = last.x + (wx - last.x) * t;
-                    const y = last.y + (wy - last.y) * t;
-                    const wAt = lastWidth + (width - lastWidth) * t;
+                const baseHsl = hueJitter > 0 ? hexToHslArr(state.color) : null;
+                const dx = last ? (wx - last.x) : 0;
+                const dy = last ? (wy - last.y) : 0;
+                const dist = last ? Math.hypot(dx, dy) : 0;
+                const dirAngle = last && dist > 0.1 ? Math.atan2(dy, dx) : 0;
+                const stepLen = preset === 'pixel'
+                    ? Math.max(1, Math.round(width) * Math.max(0.25, spacingPct))
+                    : Math.max(width * spacingPct, 1);
+                const steps = last ? Math.max(1, Math.ceil(dist / stepLen)) : 1;
+                for (let i = last ? 1 : 0; i <= (last ? steps : 0); i++) {
+                    const t = last ? (i / steps) : 1;
+                    const cxPt = last ? (last.x + dx * t) : wx;
+                    const cyPt = last ? (last.y + dy * t) : wy;
+                    const wAt = last ? (lastWidth + (width - lastWidth) * t) : width;
                     const rAt = Math.max(0.5, wAt / 2);
-                    if (preset === 'spray') {
-                        const dots = Math.max(3, Math.round(rAt * 0.9));
+
+                    if (preset === 'spray' || tipShape === 'bristle') {
+                        const dots = Math.max(3, Math.round(rAt * (tipShape === 'bristle' ? 1.2 : 0.9)));
                         for (let d = 0; d < dots; d++) {
                             const ang = Math.random() * Math.PI * 2;
-                            const rad = Math.sqrt(Math.random()) * rAt;
-                            precomputedStamps.push({ x: x + Math.cos(ang) * rad, y: y + Math.sin(ang) * rad, r: 1.2 });
+                            const rad = Math.sqrt(Math.random()) * rAt * (1 + scatter);
+                            const dotR = Math.max(0.6, (tipShape === 'bristle' ? (rAt * 0.22) : 1.2) * (1 - sizeJitter * Math.random() * 0.5));
+                            const dotAlpha = Math.max(0.05, 1 - opacityJitter * Math.random());
+                            precomputedStamps.push({
+                                x: cxPt + Math.cos(ang) * rad,
+                                y: cyPt + Math.sin(ang) * rad,
+                                r: dotR,
+                                w: dotR * 2,
+                                alpha: dotAlpha,
+                                ang: baseAngle + (followDir ? dirAngle : 0) + (Math.random() - 0.5) * angleJitter * Math.PI * 2,
+                                color: baseHsl ? `hsl(${(baseHsl[0] + (Math.random() - 0.5) * hueJitter * 360 + 360) % 360}, ${baseHsl[1]}%, ${baseHsl[2]}%)` : null
+                            });
                         }
                     } else {
-                        precomputedStamps.push({ x, y, r: rAt, w: wAt });
+                        const scAng = Math.random() * Math.PI * 2;
+                        const scDist = scatter > 0 ? Math.random() * scatter * wAt : 0;
+                        const jSize = sizeJitter > 0 ? Math.max(0.15, 1 - Math.random() * sizeJitter) : 1;
+                        const jOpac = opacityJitter > 0 ? Math.max(0.08, 1 - Math.random() * opacityJitter) : 1;
+                        const jAng = baseAngle + (followDir ? dirAngle : 0) + (angleJitter > 0 ? (Math.random() - 0.5) * angleJitter * Math.PI * 2 : 0);
+                        const jCol = baseHsl ? `hsl(${(baseHsl[0] + (Math.random() - 0.5) * hueJitter * 360 + 360) % 360}, ${baseHsl[1]}%, ${baseHsl[2]}%)` : null;
+                        precomputedStamps.push({
+                            x: cxPt + Math.cos(scAng) * scDist,
+                            y: cyPt + Math.sin(scAng) * scDist,
+                            r: Math.max(0.5, rAt * jSize),
+                            w: Math.max(1, wAt * jSize),
+                            alpha: jOpac,
+                            ang: jAng,
+                            color: jCol
+                        });
                     }
                 }
             }
+
+            const presetAlpha = PRESET_ALPHA[preset] != null ? PRESET_ALPHA[preset] : 1;
+            const baseGlobalAlpha = Math.max(0.01, Math.min(1, (state.opacity || 1) * presetAlpha * flow * effPressOpac));
 
             for (let cy = minCY; cy <= maxCY; cy++) {
                 for (let cx = minCX; cx <= maxCX; cx++) {
                     const pctx = writablePaintChunk(cx, cy).ctx;
                     pctx.save();
                     pctx.translate(-cx * PAINT_CHUNK_SIZE, -cy * PAINT_CHUNK_SIZE);
-                    pctx.globalCompositeOperation = 'source-over';
+                    pctx.globalCompositeOperation = blendMode;
                     pctx.lineCap = 'round';
                     pctx.lineJoin = 'round';
                     pctx.strokeStyle = state.color;
                     pctx.fillStyle = state.color;
-                    pctx.globalAlpha = state.opacity * (PRESET_ALPHA[preset] != null ? PRESET_ALPHA[preset] : 1);
+                    pctx.globalAlpha = baseGlobalAlpha;
 
-                    if (last) {
-                        if (preset === 'spray' && precomputedStamps) {
-                            pctx.globalAlpha = state.opacity * 0.35;
-                            for (let s = 0; s < precomputedStamps.length; s++) {
-                                const pt = precomputedStamps[s];
-                                pctx.fillRect(pt.x, pt.y, pt.r, pt.r);
-                            }
-                        } else if ((preset === 'airbrush' || preset === 'watercolor') && precomputedStamps) {
-                            for (let s = 0; s < precomputedStamps.length; s++) {
-                                const pt = precomputedStamps[s];
-                                const g = pctx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, pt.r);
-                                g.addColorStop(0, state.color);
+                    if (precomputedStamps) {
+                        for (let s = 0; s < precomputedStamps.length; s++) {
+                            const pt = precomputedStamps[s];
+                            const col = pt.color || state.color;
+                            pctx.globalAlpha = Math.max(0.01, Math.min(1, baseGlobalAlpha * pt.alpha));
+                            if (preset === 'pixel' || tipShape === 'square') {
+                                const step = Math.max(1, Math.round(pt.w));
+                                pctx.fillStyle = col;
+                                if (preset === 'pixel') {
+                                    pctx.fillRect(Math.round(pt.x / step) * step - step / 2, Math.round(pt.y / step) * step - step / 2, step, step);
+                                } else {
+                                    pctx.save();
+                                    pctx.translate(pt.x, pt.y);
+                                    pctx.rotate(pt.ang);
+                                    pctx.fillRect(-pt.r, -pt.r * roundness, pt.r * 2, pt.r * 2 * roundness);
+                                    pctx.restore();
+                                }
+                            } else if (hard < 0.95 && roundness >= 0.98) {
+                                const g = pctx.createRadialGradient(pt.x, pt.y, pt.r * hard * 0.4, pt.x, pt.y, pt.r);
+                                g.addColorStop(0, col);
                                 g.addColorStop(1, 'rgba(0,0,0,0)');
                                 pctx.fillStyle = g;
                                 pctx.beginPath();
                                 pctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
                                 pctx.fill();
+                            } else {
+                                pctx.fillStyle = col;
+                                pctx.beginPath();
+                                pctx.ellipse(pt.x, pt.y, pt.r, Math.max(0.5, pt.r * roundness), pt.ang, 0, Math.PI * 2);
+                                pctx.fill();
                             }
-                        } else if (preset === 'pixel' && precomputedStamps) {
-                            for (let s = 0; s < precomputedStamps.length; s++) {
-                                const pt = precomputedStamps[s];
-                                const step = Math.max(1, Math.round(pt.w));
-                                pctx.fillRect(Math.round(pt.x / step) * step - step / 2, Math.round(pt.y / step) * step - step / 2, step, step);
-                            }
-                        } else {
-                            pctx.lineWidth = Math.max(0.5, (width + lastWidth) / 2);
-                            pctx.beginPath();
-                            pctx.moveTo(last.x, last.y);
-                            pctx.lineTo(wx, wy);
-                            pctx.stroke();
                         }
+                    } else if (last) {
+                        pctx.lineWidth = Math.max(0.5, (width + lastWidth) / 2);
+                        pctx.beginPath();
+                        pctx.moveTo(last.x, last.y);
+                        pctx.lineTo(wx, wy);
+                        pctx.stroke();
                     } else {
                         pctx.beginPath();
                         pctx.arc(wx, wy, r, 0, Math.PI * 2);
@@ -1493,9 +1718,7 @@ return null;
             preview.height = canvas.height;
             state.activeStrokeCanvas = preview;
             const pctx = preview.getContext('2d');
-            pctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
-            pctx.translate(state.panX, state.panY);
-            pctx.scale(state.zoom, state.zoom);
+            applyCameraTransform(pctx);
             pctx.strokeStyle = obj.color;
             pctx.fillStyle = obj.color;
             pctx.globalAlpha = obj.opacity ?? 1;
@@ -1525,9 +1748,7 @@ return null;
             const from = points[points.length - 2];
             const to = point;
             const pctx = preview.getContext('2d');
-            pctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
-            pctx.translate(state.panX, state.panY);
-            pctx.scale(state.zoom, state.zoom);
+            applyCameraTransform(pctx);
             pctx.save();
             pctx.strokeStyle = obj.color;
             pctx.fillStyle = obj.color;
@@ -2651,8 +2872,17 @@ return null;
             updateCursor(pos.x, pos.y);
 
             if (state.isPanning) {
-                state.panX += pos.x - state.lastMouse.x;
-                state.panY += pos.y - state.lastMouse.y;
+                const dx = pos.x - state.lastMouse.x;
+                const dy = pos.y - state.lastMouse.y;
+                const rot = ((state.viewRotation || 0) * Math.PI) / 180;
+                if (rot) {
+                    const c = Math.cos(-rot), s = Math.sin(-rot);
+                    state.panX += dx * c - dy * s;
+                    state.panY += dx * s + dy * c;
+                } else {
+                    state.panX += dx;
+                    state.panY += dy;
+                }
                 state.lastMouse = pos;
                 invalidateScene();
                 render();
@@ -3076,9 +3306,77 @@ return null;
 
         window.addEventListener('pointercancel', endPointer);
 
-        // Zoom / size
+        // Zoom / Rotate / Size
+        let _lastAltTapAt = 0;
+        let _altRotatedDuringHold = false;
+        function resetViewRotationNow() {
+            state.viewRotation = 0;
+            invalidateScene();
+            render();
+            if (window.parent && window.parent !== window) {
+                window.parent.postMessage({ source: 'verse-engine', type: 'view-rotation', angle: 0, reset: true }, '*');
+            }
+        }
+        window.addEventListener('keydown', (e) => {
+            if (e.altKey && (e.key === '0' || e.code === 'Digit0' || e.code === 'Numpad0')) {
+                e.preventDefault();
+                resetViewRotationNow();
+                return;
+            }
+            if (e.key === 'Alt') {
+                e.preventDefault();
+                if (!e.repeat) {
+                    const now = performance.now();
+                    if (now - _lastAltTapAt < 500 && !_altRotatedDuringHold) {
+                        resetViewRotationNow();
+                        _lastAltTapAt = 0;
+                    } else {
+                        _lastAltTapAt = now;
+                        _altRotatedDuringHold = false;
+                    }
+                }
+            }
+        }, { capture: true });
+        window.addEventListener('keyup', (e) => {
+            if (e.key === 'Alt') {
+                e.preventDefault();
+                e.stopPropagation();
+                try { window.focus(); } catch (_) {}
+            }
+        }, { capture: true });
+
         container.addEventListener('wheel', (e) => {
             e.preventDefault();
+            if (e.altKey && state.viewRotateEnabled !== false) {
+                _altRotatedDuringHold = true;
+                const baseStep = Math.max(1, Math.min(45, Number(state.viewRotateStep) || 5));
+                const dir = (e.deltaY > 0 ? 1 : -1) * (state.viewRotateInvert ? -1 : 1);
+                const step = (e.shiftKey ? baseStep * 3 : baseStep) * dir;
+                const pivotCenter = state.viewRotatePivot === 'center';
+                if (pivotCenter) {
+                    state.viewRotation = ((state.viewRotation || 0) + step + 360) % 360;
+                } else {
+                    const rect = canvas.getBoundingClientRect();
+                    const mx = e.clientX - rect.left;
+                    const my = e.clientY - rect.top;
+                    const before = screenToWorld(mx, my);
+                    state.viewRotation = ((state.viewRotation || 0) + step + 360) % 360;
+                    const rotRad = (state.viewRotation * Math.PI) / 180;
+                    const cx = window.innerWidth / 2;
+                    const cy = window.innerHeight / 2;
+                    const dx = mx - cx, dy = my - cy;
+                    const c = Math.cos(-rotRad), s = Math.sin(-rotRad);
+                    const px = cx + dx * c - dy * s;
+                    const py = cy + dx * s + dy * c;
+                    state.panX = px - before.x * state.zoom;
+                    state.panY = py - before.y * state.zoom;
+                }
+                render();
+                if (window.parent && window.parent !== window) {
+                    window.parent.postMessage({ source: 'verse-engine', type: 'view-rotation', angle: Math.round(state.viewRotation) }, '*');
+                }
+                return;
+            }
             if (e.ctrlKey || e.metaKey) {
                 const d = e.deltaY < 0 ? 2 : -2;
                 state.strokeWidth = Math.max(1, Math.min(120, state.strokeWidth + d));
@@ -3088,13 +3386,18 @@ return null;
                 return;
             }
             const factor = e.deltaY < 0 ? 1.09 : 1 / 1.09;
-            const mx = e.clientX - canvas.getBoundingClientRect().left;
-            const my = e.clientY - canvas.getBoundingClientRect().top;
+            const rect = canvas.getBoundingClientRect();
+            const mx = e.clientX - rect.left;
+            const my = e.clientY - rect.top;
             const before = screenToWorld(mx, my);
             state.zoom = Math.min(16, Math.max(0.08, state.zoom * factor));
-            const after = screenToWorld(mx, my);
-            state.panX += (after.x - before.x) * state.zoom;
-            state.panY += (after.y - before.y) * state.zoom;
+            const rotRad = ((state.viewRotation || 0) * Math.PI) / 180;
+            const cx = window.innerWidth / 2;
+            const cy = window.innerHeight / 2;
+            const dx = mx - cx, dy = my - cy;
+            const c = Math.cos(-rotRad), s = Math.sin(-rotRad);
+            state.panX = (cx + dx * c - dy * s) - before.x * state.zoom;
+            state.panY = (cy + dx * s + dy * c) - before.y * state.zoom;
             render();
         }, { passive: false });
 
@@ -4821,7 +5124,7 @@ return null;
             maxHistory: 80, pixelGrid: false, pixelSnap: false,
             fontFamily: 'Inter', fontSize: 24, fontWeight: '500',
             toolbarDock: 'left',
-            accentTheme: 'emerald', quickSwapEnabled: true, quickSwapTool: 'eraser',
+            accentTheme: 'emerald', quickSwapEnabled: false, quickSwapTool: 'eraser',
             pressureEnabled: true, pressureMin: 0.25, pressureCurve: 1,
             shortcuts: { brush: 'b', eraser: 'e', select: 'v', pen: 'p', text: 't', fill: 'f', eyedropper: 'i', hand: 'h' }
         };
@@ -4960,13 +5263,33 @@ return null;
         window.addEventListener('contextmenu', (e) => {
             e.preventDefault();
             if (state._quickSwapSuppressCtx || state._quickSwap) return;
+            state._ctxWorld = screenToWorld(e.clientX, e.clientY);
+            if (window.parent && window.parent !== window) {
+                const sel = selectedObjects();
+                window.parent.postMessage({
+                    source: 'verse-engine',
+                    type: 'open-context-menu',
+                    x: e.clientX,
+                    y: e.clientY,
+                    selectedCount: sel.length,
+                    hasGroup: sel.some(o => o.type === 'group'),
+                    hasMask: sel.some(o => !!o.maskId),
+                    tool: state.tool,
+                    mode: state.mode,
+                    gridMode: state.gridMode,
+                    pixelGrid: !!state.pixelGrid
+                }, '*');
+                return;
+            }
             const menu = document.getElementById('app-ctx-menu');
             if (!menu) return;
             updateCtxMenuVisibility();
-            menu.style.left = Math.min(e.clientX, window.innerWidth - 240) + 'px';
-            menu.style.top = Math.min(e.clientY, window.innerHeight - 400) + 'px';
             menu.classList.remove('hidden');
-            state._ctxWorld = screenToWorld(e.clientX, e.clientY);
+            const rect = menu.getBoundingClientRect();
+            const left = Math.max(8, Math.min(e.clientX, window.innerWidth - rect.width - 8));
+            const top = Math.max(8, Math.min(e.clientY, window.innerHeight - rect.height - 8));
+            menu.style.left = left + 'px';
+            menu.style.top = top + 'px';
         });
         document.addEventListener('pointerdown', (e) => {
             const menu = document.getElementById('app-ctx-menu');
@@ -5574,13 +5897,64 @@ return null;
         });
 
         // Context menu actions
+        function rotateSelectionBy(deg) {
+            const targets = selectedObjects();
+            if (!targets.length) return;
+            pushHistory();
+            targets.forEach(o => { o.rotation = ((o.rotation || 0) + deg + 360) % 360; });
+            invalidateScene();
+            render();
+        }
+        function resetSelectionTransform() {
+            const targets = selectedObjects();
+            if (!targets.length) return;
+            pushHistory();
+            targets.forEach(o => { o.rotation = 0; o.flipX = false; o.flipY = false; });
+            invalidateScene();
+            render();
+        }
+        window.__VP_ROTATE_SELECTION = rotateSelectionBy;
+        window.__VP_RESET_TRANSFORM = resetSelectionTransform;
+        window.__VP_PATH_ACTION = function (act) {
+            const targets = selectedObjects();
+            if (!targets.length) return;
+            pushHistory();
+            targets.forEach(o => {
+                if (act === 'toggleClose') {
+                    o.closed = !o.closed;
+                } else if (act === 'reverse') {
+                    if (Array.isArray(o.points)) o.points.reverse();
+                    if (Array.isArray(o.anchors)) o.anchors.reverse();
+                } else if (act === 'smooth' && Array.isArray(o.points) && o.points.length >= 3) {
+                    const next = [o.points[0]];
+                    for (let i = 0; i < o.points.length - 1; i++) {
+                        const a = o.points[i], b = o.points[i + 1];
+                        next.push({ x: a.x * 0.75 + b.x * 0.25, y: a.y * 0.75 + b.y * 0.25, p: a.p });
+                        next.push({ x: a.x * 0.25 + b.x * 0.75, y: a.y * 0.25 + b.y * 0.75, p: b.p });
+                    }
+                    next.push(o.points[o.points.length - 1]);
+                    o.points = next;
+                } else if (act === 'simplify' && Array.isArray(o.points) && o.points.length > 4) {
+                    o.points = simplifyContourRDP(o.points, 2.5);
+                }
+            });
+            invalidateScene();
+            invalidateObjectIndex();
+            render();
+        };
+
         document.querySelectorAll('#app-ctx-menu [data-ctx]').forEach(btn => {
             btn.onclick = () => {
                 const act = btn.dataset.ctx;
                 hideCtx();
                 if (act === 'copy') copySelection();
                 else if (act === 'paste') pasteClipboard();
+                else if (act === 'select-all') {
+                    state.selectedIds = new Set(state.objects.filter(o => !isLayerLocked(o.layerId)).map(o => o.id));
+                    updateSelectionUI(); render();
+                }
                 else if (act === 'export-region') openExportRegion();
+                else if (act === 'settings') document.getElementById('btn-settings')?.click();
                 else if (act === 'delete' && state.selectedIds.size) document.getElementById('btn-delete-selected').click();
                 else if (act === 'bring-front') selectedObjects().forEach(o => reorderObject(o.id, 'front'));
                 else if (act === 'bring-forward') selectedObjects().forEach(o => reorderObject(o.id, 'forward'));
@@ -5588,6 +5962,13 @@ return null;
                 else if (act === 'send-back') selectedObjects().forEach(o => reorderObject(o.id, 'back'));
                 else if (act === 'group') groupSelection();
                 else if (act === 'ungroup') ungroupSelection();
+                else if (act === 'flip-h') flipSelection('h');
+                else if (act === 'flip-v') flipSelection('v');
+                else if (act === 'rotate-cw') rotateSelectionBy(90);
+                else if (act === 'rotate-ccw') rotateSelectionBy(-90);
+                else if (act === 'reset-transform') resetSelectionTransform();
+                else if (act === 'clip-mask') document.getElementById('btn-use-mask')?.click();
+                else if (act === 'release-mask') document.getElementById('btn-clear-mask')?.click();
                 else if (act === 'to-raster') {
                     try { selectionToRasterFixed(); } catch (e) { console.error(e); alert('変換に失敗: ' + e.message); }
                 }
@@ -7649,9 +8030,7 @@ return null;
             const sctx = sc.getContext('2d');
             sctx.setTransform(1,0,0,1,0,0);
             sctx.clearRect(0,0,sc.width,sc.height);
-            sctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
-            sctx.translate(state.panX, state.panY);
-            sctx.scale(state.zoom, state.zoom);
+            applyCameraTransform(sctx);
             state._vp = worldViewport();
             // onion under objects in 映像 mode
             if (state.mode === 'anim' && state.onionSkin && state.animFrames && state.animFrames.length) {
@@ -7723,7 +8102,7 @@ return null;
         // Fast render path
         const __renderCore = typeof render === 'function' ? render : null;
         function renderFast(opts) {
-            const viewKey = `${canvas.width}:${canvas.height}:${state.dpr}:${state.zoom}:${state.panX}:${state.panY}`;
+            const viewKey = `${canvas.width}:${canvas.height}:${state.dpr}:${state.zoom}:${state.panX}:${state.panY}:${state.viewRotation || 0}`;
             if (state.sceneViewKey !== viewKey) {
                 state.sceneViewKey = viewKey;
                 state.sceneCacheDirty = true;
@@ -7754,9 +8133,7 @@ return null;
                 ctx.drawImage(state.sceneCache, 0, 0);
             }
             // paint layer in world space
-            ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
-            ctx.translate(state.panX, state.panY);
-            ctx.scale(state.zoom, state.zoom);
+            applyCameraTransform(ctx);
             drawPaintLayer(ctx, worldViewport());
             if (state._transformPreviewIds && state._transformPreviewIds.size) {
                 const vp = worldViewport();
@@ -7769,9 +8146,7 @@ return null;
             if (state.activeStrokeCanvas) {
                 ctx.setTransform(1, 0, 0, 1, 0, 0);
                 ctx.drawImage(state.activeStrokeCanvas, 0, 0);
-                ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
-                ctx.translate(state.panX, state.panY);
-                ctx.scale(state.zoom, state.zoom);
+                applyCameraTransform(ctx);
             } else if (state.currentObj) {
                 __drawObjectTo(ctx, state.currentObj);
             }

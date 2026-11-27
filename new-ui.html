@@ -938,6 +938,33 @@
             box-shadow: 0 0 0 1px #111;
         }
 
+        .swatch--empty {
+            border: 1px dashed #4b554e;
+            background: #141715;
+            position: relative;
+        }
+
+        .swatch--empty::after {
+            content: "+";
+            position: absolute;
+            inset: 0;
+            display: grid;
+            place-items: center;
+            color: #7d8980;
+            font-size: 13px;
+            font-weight: 600;
+            line-height: 1;
+        }
+
+        .swatch--empty:hover {
+            border-color: var(--accent-color);
+            background: #1a221d;
+        }
+
+        .swatch--empty:hover::after {
+            color: var(--accent-color);
+        }
+
         @media (prefers-reduced-motion: reduce) {
             .swatch,
             .recent-color {
@@ -1681,16 +1708,16 @@
             left: 8px;
             z-index: 30;
             display: grid;
-            width: min(264px, calc(100vw - 16px));
-            gap: 9px;
-            padding: 10px;
-            border: 1px solid #414a42;
-            border-radius: 12px;
-            background: #141815f5;
-            box-shadow: 0 12px 30px #0009;
+            width: min(198px, calc(100vw - 16px));
+            gap: 5px;
+            padding: 6px 8px;
+            border: 1px solid #383838;
+            border-radius: 8px;
+            background: #171717f5;
+            box-shadow: 0 8px 22px #0009;
             color: #e9eee9;
             font-size: 10px;
-            line-height: 1.45;
+            line-height: 1.35;
             pointer-events: none;
             overflow-wrap: anywhere;
         }
@@ -1701,18 +1728,18 @@
 
         .tool-tooltip-heading {
             display: grid;
-            grid-template-columns: 36px minmax(0, 1fr);
+            grid-template-columns: 24px minmax(0, 1fr);
             align-items: center;
-            gap: 9px;
+            gap: 7px;
         }
 
         .tool-tooltip-icon {
             display: grid;
-            width: 36px;
-            height: 36px;
+            width: 24px;
+            height: 24px;
             place-items: center;
             border: 1px solid #344237;
-            border-radius: 10px;
+            border-radius: 6px;
             background: #1b2b20;
             color: #d7ecdc;
         }
@@ -1723,8 +1750,8 @@
         }
 
         .tool-tooltip-icon svg {
-            width: 18px;
-            height: 18px;
+            width: 13px;
+            height: 13px;
         }
 
         .tool-tooltip-copy {
@@ -1734,41 +1761,41 @@
         .tool-tooltip-title {
             display: block;
             color: #f0f3f0;
-            font-size: 11px;
-            font-weight: 650;
+            font-size: 10.5px;
+            font-weight: 600;
         }
 
         .tool-tooltip-description {
             display: block;
-            margin-top: 2px;
+            margin-top: 1px;
             color: #9aa49c;
-            font-size: 9px;
+            font-size: 8.5px;
         }
 
         .tool-tooltip-preview {
             display: flex;
             align-items: center;
-            gap: 9px;
-            min-height: 40px;
-            padding: 5px 7px;
+            gap: 7px;
+            min-height: 26px;
+            padding: 3px 6px;
             border: 1px solid #303731;
-            border-radius: 8px;
+            border-radius: 6px;
             background: #101411;
         }
 
         .tool-tooltip-preview-art {
             display: grid;
-            width: 72px;
-            height: 28px;
+            width: 48px;
+            height: 20px;
             flex: 0 0 auto;
             place-items: center;
             overflow: hidden;
-            border-radius: 5px;
+            border-radius: 4px;
             background:
                 linear-gradient(#242a25 1px, transparent 1px),
                 linear-gradient(90deg, #242a25 1px, transparent 1px),
                 #181d19;
-            background-size: 8px 8px;
+            background-size: 6px 6px;
         }
 
         .tool-tooltip-preview-art svg {
@@ -2249,6 +2276,12 @@
                     <button class="swatch" type="button" style="--swatch-color: #ec4899" data-color="#ec4899" aria-label="ピンク" aria-pressed="false"></button>
                     <button class="swatch" type="button" style="--swatch-color: #a16207" data-color="#a16207" aria-label="茶色" aria-pressed="false"></button>
                     <button class="swatch" type="button" style="--swatch-color: #9ca3af" data-color="#9ca3af" aria-label="グレー" aria-pressed="false"></button>
+                    <button class="swatch swatch--custom swatch--empty" type="button" data-swatch-slot="0" aria-label="空きスロット (クリックで現在の色を登録)" aria-pressed="false"></button>
+                    <button class="swatch swatch--custom swatch--empty" type="button" data-swatch-slot="1" aria-label="空きスロット (クリックで現在の色を登録)" aria-pressed="false"></button>
+                    <button class="swatch swatch--custom swatch--empty" type="button" data-swatch-slot="2" aria-label="空きスロット (クリックで現在の色を登録)" aria-pressed="false"></button>
+                    <button class="swatch swatch--custom swatch--empty" type="button" data-swatch-slot="3" aria-label="空きスロット (クリックで現在の色を登録)" aria-pressed="false"></button>
+                    <button class="swatch swatch--custom swatch--empty" type="button" data-swatch-slot="4" aria-label="空きスロット (クリックで現在の色を登録)" aria-pressed="false"></button>
+                    <button class="swatch swatch--custom swatch--empty" type="button" data-swatch-slot="5" aria-label="空きスロット (クリックで現在の色を登録)" aria-pressed="false"></button>
                 </div>
                 <div class="vp-color-subhead"><span>最近使った色</span></div>
                 <div class="vp-recent-colors" id="vp-recent-colors" aria-label="最近使った色">
@@ -2753,14 +2786,25 @@
             menu.querySelectorAll(":scope > li > details > summary, :scope > li > a, :scope > li > button:not(:disabled)")
         );
 
+        let _vpLastAltTap = 0;
+        document.addEventListener("keyup", (event) => {
+            if (event.key === "Alt") {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+        }, { capture: true });
         document.addEventListener("keydown", (event) => {
             if (event.key === "Alt" && !event.repeat) {
                 event.preventDefault();
-                mainNavigation.open = !mainNavigation.open;
-                if (mainNavigation.open) {
-                    getMenuItems(navigationMenu)[0]?.focus();
+                const now = performance.now();
+                if (now - _vpLastAltTap < 360) {
+                    _vpLastAltTap = 0;
+                    const frame = document.getElementById("engine-frame");
+                    if (frame && frame.contentWindow) {
+                        frame.contentWindow.postMessage({ source: "verse-new-ui", type: "resetViewRotation" }, "*");
+                    }
                 } else {
-                    navigationToggle.focus();
+                    _vpLastAltTap = now;
                 }
                 return;
             }
@@ -3041,7 +3085,9 @@
 
         function getControlHint(target) {
             if (target.matches(".swatch, .recent-color")) {
-                return `${target.getAttribute("aria-label")} · ${target.dataset.color.toUpperCase()}`;
+                return target.dataset.color
+                    ? `${target.getAttribute("aria-label")} · ${target.dataset.color.toUpperCase()}`
+                    : (target.getAttribute("aria-label") || "空きスロット");
             }
             if (target.id === "palette-color") {
                 return `選択色 · ${target.value.toUpperCase()}`;
@@ -3134,7 +3180,9 @@
 
         function getTooltipPreview(target) {
             if (target.matches(".swatch, .recent-color")) {
-                return { label: "選択色 · HEX", value: target.dataset.color.toUpperCase() };
+                return target.dataset.color
+                    ? { label: "選択色 · HEX", value: target.dataset.color.toUpperCase() }
+                    : { label: "カスタムスウォッチ", value: "クリックで登録" };
             }
             if (target.id === "palette-color") {
                 return { label: "選択色 · HEX", value: target.value.toUpperCase() };
@@ -3193,7 +3241,7 @@
             const description = getTooltipDescription(target);
             const preview = getTooltipPreview(target);
             const color = target.matches(".swatch, .recent-color")
-                ? target.dataset.color
+                ? (target.dataset.color || document.querySelector("#palette-color").value)
                 : target.id === "palette-color"
                     ? target.value
                     : document.querySelector("#palette-color").value;
@@ -3881,6 +3929,10 @@
         });
 
         const hintTargetSelector = "button, input, select, summary, label, [role='button']";
+        function hideToolTooltipNow() {
+            toolTooltip.hidden = true;
+            activeHintTarget = null;
+        }
         document.addEventListener("pointerover", (event) => {
             if (event.pointerType === "touch" || !(event.target instanceof Element)) {
                 return;
@@ -3889,6 +3941,8 @@
             const target = event.target.closest(hintTargetSelector);
             if (target) {
                 showToolTooltip(target);
+            } else {
+                hideToolTooltipNow();
             }
         });
         document.addEventListener("pointermove", (event) => {
@@ -3896,8 +3950,12 @@
                 return;
             }
             lastPointerPosition = { x: event.clientX, y: event.clientY };
-            if (!toolTooltip.hidden && activeHintTarget?.matches(":hover")) {
-                positionToolTooltip(event.clientX, event.clientY);
+            if (!toolTooltip.hidden) {
+                if (activeHintTarget && activeHintTarget.matches(":hover")) {
+                    positionToolTooltip(event.clientX, event.clientY);
+                } else {
+                    hideToolTooltipNow();
+                }
             }
         });
         document.addEventListener("pointerout", (event) => {
@@ -3908,10 +3966,18 @@
             const nextTarget = event.relatedTarget instanceof Element
                 ? event.relatedTarget.closest(hintTargetSelector)
                 : null;
-            if (target && target !== nextTarget) {
-                toolTooltip.hidden = true;
+            if (!nextTarget || (target && target !== nextTarget)) {
+                hideToolTooltipNow();
             }
         });
+        document.addEventListener("mouseleave", hideToolTooltipNow);
+        window.addEventListener("blur", hideToolTooltipNow);
+        document.addEventListener("pointerdown", hideToolTooltipNow, true);
+        const canvasHostForTip = document.getElementById("canvas");
+        if (canvasHostForTip) {
+            canvasHostForTip.addEventListener("pointerenter", hideToolTooltipNow);
+            canvasHostForTip.addEventListener("mouseenter", hideToolTooltipNow);
+        }
         document.addEventListener("focusin", (event) => {
             if (event.target instanceof Element) {
                 const target = event.target.closest(hintTargetSelector);
@@ -3927,7 +3993,7 @@
                     ? event.relatedTarget.closest(hintTargetSelector)
                     : null;
                 if (target && target !== nextTarget) {
-                    toolTooltip.hidden = true;
+                    hideToolTooltipNow();
                 }
             }
         });
@@ -4278,7 +4344,7 @@
                 value.textContent = formats[value.dataset.colorValue];
             });
             swatches.forEach((swatch) => {
-                swatch.setAttribute("aria-pressed", String(swatch.dataset.color.toUpperCase() === hex));
+                swatch.setAttribute("aria-pressed", String(!!swatch.dataset.color && swatch.dataset.color.toUpperCase() === hex));
             });
             updateToolPreview();
         }
@@ -4333,12 +4399,74 @@
             });
         });
 
+        const CUSTOM_SWATCH_KEY = "verse.customSwatches.v1";
+        let customSwatches = [];
+        try {
+            customSwatches = JSON.parse(localStorage.getItem(CUSTOM_SWATCH_KEY) || "[]");
+            if (!Array.isArray(customSwatches)) customSwatches = [];
+        } catch (_) { customSwatches = []; }
+
+        function applySwatchSlotState(swatch) {
+            const slotIdx = swatch.dataset.swatchSlot;
+            if (slotIdx == null) return;
+            const hex = customSwatches[Number(slotIdx)] || "";
+            if (hex) {
+                swatch.classList.remove("swatch--empty");
+                swatch.dataset.color = hex;
+                swatch.style.setProperty("--swatch-color", hex);
+                swatch.setAttribute("aria-label", `カスタム色 ${hex.toUpperCase()} (右クリックで削除)`);
+            } else {
+                swatch.classList.add("swatch--empty");
+                delete swatch.dataset.color;
+                swatch.style.removeProperty("--swatch-color");
+                swatch.setAttribute("aria-pressed", "false");
+                swatch.setAttribute("aria-label", "空きスロット (クリックで現在の色を登録)");
+            }
+        }
+
         swatches.forEach((swatch) => {
-            swatch.addEventListener("click", () => {
+            applySwatchSlotState(swatch);
+            swatch.addEventListener("click", (event) => {
+                const slotIdx = swatch.dataset.swatchSlot;
+                if (slotIdx != null) {
+                    if (event.shiftKey && swatch.dataset.color) {
+                        customSwatches[Number(slotIdx)] = "";
+                        try { localStorage.setItem(CUSTOM_SWATCH_KEY, JSON.stringify(customSwatches)); } catch (_) {}
+                        applySwatchSlotState(swatch);
+                        return;
+                    }
+                    if (!swatch.dataset.color) {
+                        const hex = (paletteColor.value || "#ff6600").toLowerCase();
+                        customSwatches[Number(slotIdx)] = hex;
+                        try { localStorage.setItem(CUSTOM_SWATCH_KEY, JSON.stringify(customSwatches)); } catch (_) {}
+                        applySwatchSlotState(swatch);
+                        updateColorDisplays();
+                        return;
+                    }
+                }
+                if (!swatch.dataset.color) return;
                 Object.assign(paletteState, hexToHsv(swatch.dataset.color));
                 syncPaletteFromState(true);
                 pushRecentColor(swatch.dataset.color);
             });
+            if (swatch.dataset.swatchSlot != null) {
+                swatch.addEventListener("contextmenu", (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const slotIdx = Number(swatch.dataset.swatchSlot);
+                    if (customSwatches[slotIdx]) {
+                        customSwatches[slotIdx] = "";
+                        try { localStorage.setItem(CUSTOM_SWATCH_KEY, JSON.stringify(customSwatches)); } catch (_) {}
+                        applySwatchSlotState(swatch);
+                    } else {
+                        const hex = (paletteColor.value || "#ff6600").toLowerCase();
+                        customSwatches[slotIdx] = hex;
+                        try { localStorage.setItem(CUSTOM_SWATCH_KEY, JSON.stringify(customSwatches)); } catch (_) {}
+                        applySwatchSlotState(swatch);
+                        updateColorDisplays();
+                    }
+                });
+            }
         });
 
         paletteColor.addEventListener("change", () => pushRecentColor(paletteColor.value));
