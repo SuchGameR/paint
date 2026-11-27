@@ -12,7 +12,21 @@
     brush: 'brush', pen: 'pen', eraser: 'eraser',
     hand: 'hand', eyedropper: 'eyedropper',
     bucket: 'fill', fill: 'fill',
-    text: 'text', shapes: 'shapes', lasso: 'select'
+    text: 'text', shapes: 'shapes', lasso: 'lasso'
+  };
+
+  var SHAPE_MAP = {
+    line: 'line',
+    rectangle: 'rect',
+    rect: 'rect',
+    roundrect: 'roundrect',
+    ellipse: 'circle',
+    circle: 'circle',
+    triangle: 'triangle',
+    polygon: 'polygon',
+    hexagon: 'hexagon',
+    star: 'star',
+    arrow: 'arrow'
   };
 
   function getState() { return window.__VP_STATE || null; }
@@ -235,15 +249,29 @@
   }
 
   function setTool(name) {
-    var engineName = TOOL_MAP[name] || name || 'brush';
-    if (engineName === 'shapes') engineName = 'rect';
-    var vectorTools = { select: 1, pen: 1, text: 1, rect: 1 };
-    if (vectorTools[engineName]) click($('mode-vector-btn'));
-    var btnId = 'tool-' + (engineName === 'rect' ? 'shapes' : engineName);
+    var st = getState();
+    var engineName = TOOL_MAP[name] || SHAPE_MAP[name] || name || 'brush';
+    if (engineName === 'shapes') {
+      engineName = (st && st.currentShape) || 'rect';
+    }
+    if (SHAPE_MAP[engineName]) {
+      engineName = SHAPE_MAP[engineName];
+      if (st) st.currentShape = engineName;
+    }
+    var vectorTools = { select: 1, pen: 1, text: 1, lasso: 1, rect: 1, roundrect: 1, circle: 1, triangle: 1, polygon: 1, hexagon: 1, star: 1, line: 1, arrow: 1 };
+    if (vectorTools[engineName] && st && st.mode !== 'vector') {
+      click($('mode-vector-btn'));
+    }
+    var isShape = !!SHAPE_MAP[engineName];
+    var btnId = 'tool-' + (isShape ? 'shapes' : engineName);
     var btn = $(btnId);
     if (btn) btn.click();
-    var st = getState();
-    if (st) st.tool = engineName;
+    if (st) {
+      st.tool = engineName;
+      if (engineName === 'eraser' && st._eraserSize) setBrushSize(st._eraserSize);
+      else if (engineName === 'brush' && st._brushSize) setBrushSize(st._brushSize);
+    }
+    redraw();
   }
 
   function setColor(hex) {
@@ -271,7 +299,11 @@
     n = Number(n);
     if (!n) return;
     var st = getState();
-    if (st) st.strokeWidth = n;
+    if (st) {
+      st.strokeWidth = n;
+      if (st.tool === 'eraser') st._eraserSize = n;
+      else st._brushSize = n;
+    }
     document.querySelectorAll('#size-slider-left, #size-slider, #brush-size').forEach(function (s) {
       s.value = String(n);
       s.dispatchEvent(new Event('input', { bubbles: true }));
@@ -362,7 +394,7 @@
       ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
       if (obj.fill) ctx.fill();
       ctx.stroke();
-    } else if (obj.type === 'rect' || obj.type === 'roundrect' || obj.type === 'image' || obj.type === 'triangle' || obj.type === 'star' || obj.type === 'hexagon') {
+    } else if (obj.type === 'rect' || obj.type === 'roundrect' || obj.type === 'image' || obj.type === 'triangle' || obj.type === 'star' || obj.type === 'hexagon' || obj.type === 'polygon') {
       var x = tx(Math.min(obj.x || 0, (obj.x || 0) + (obj.w || 0)));
       var y = ty(Math.min(obj.y || 0, (obj.y || 0) + (obj.h || 0)));
       var ww = Math.abs(obj.w || 0) * scale;
@@ -501,8 +533,100 @@
     if (!data || data.source !== 'verse-new-ui') return;
     switch (data.type) {
       case 'tool': setTool(data.tool); postState(); break;
-      case 'color': setColor(data.color); break;
+      case 'color': setColor(data.color); postState(); break;
       case 'brushSize': setBrushSize(data.size); break;
+      case 'eraserSize':
+        var es = Number(data.size);
+        if (es > 0) {
+          var stEs = getState();
+          if (stEs) {
+            stEs._eraserSize = es;
+            if (stEs.tool === 'eraser') setBrushSize(es);
+          }
+        }
+        break;
+      case 'hardness':
+      case 'eraserHardness':
+        var hVal = Math.max(0, Math.min(100, Number(data.hardness))) / 100;
+        var stH = getState();
+        if (stH && isFinite(hVal)) {
+          stH.hardness = hVal;
+          var hsl = $('hardness-slider');
+          if (hsl) {
+            hsl.value = String(Math.round(hVal * 100));
+            hsl.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        }
+        break;
+      case 'brushType':
+        var stBt = getState();
+        if (stBt) {
+          var prevTool = stBt.tool || 'brush';
+          if (data.brushType === 'vector') {
+            click($('mode-vector-btn'));
+            setTool(prevTool);
+          } else {
+            click($('mode-paint-btn'));
+            setTool(prevTool);
+          }
+          postState();
+        }
+        break;
+      case 'shape':
+        var mappedShape = SHAPE_MAP[data.shape] || data.shape || 'rect';
+        var stSh = getState();
+        if (stSh) stSh.currentShape = mappedShape;
+        setTool(mappedShape);
+        postState();
+        break;
+      case 'polygonSides':
+        var stPs = getState();
+        if (stPs) stPs.polygonSides = Math.max(3, Math.min(24, Number(data.sides) || 5));
+        break;
+      case 'textSize':
+        var ts = Math.max(1, Number(data.size) || 24);
+        var stTs = getState();
+        if (stTs) {
+          stTs.fontSize = ts;
+          var fss = $('font-size-slider');
+          if (fss) { fss.value = String(ts); fss.dispatchEvent(new Event('input', { bubbles: true })); }
+          (stTs.objects || []).forEach(function (o) {
+            if (o && o.type === 'text' && stTs.selectedIds && stTs.selectedIds.has(o.id)) o.fontSize = ts;
+          });
+          invalidateSceneCaches();
+          redraw();
+        }
+        break;
+      case 'fontFamily':
+        var stFf = getState();
+        if (stFf && data.font) {
+          stFf.fontFamily = String(data.font);
+          var ffs = $('font-family-select');
+          if (ffs) { ffs.value = stFf.fontFamily; ffs.dispatchEvent(new Event('change', { bubbles: true })); }
+          (stFf.objects || []).forEach(function (o) {
+            if (o && o.type === 'text' && stFf.selectedIds && stFf.selectedIds.has(o.id)) o.fontFamily = stFf.fontFamily;
+          });
+          invalidateSceneCaches();
+          redraw();
+        }
+        break;
+      case 'fillTolerance':
+        var tol = Math.max(0, Math.min(100, Number(data.tolerance)));
+        var stFt = getState();
+        if (stFt && isFinite(tol)) {
+          stFt.fillTolerance = tol;
+          var fts = $('fill-tol-slider');
+          if (fts) { fts.value = String(tol); fts.dispatchEvent(new Event('input', { bubbles: true })); }
+        }
+        break;
+      case 'selectionMode':
+        var stSm = getState();
+        if (stSm && data.mode) stSm.selectionMode = String(data.mode);
+        break;
+      case 'cursorMode':
+        var stCm = getState();
+        if (stCm && data.mode) stCm.cursorMode = String(data.mode);
+        break;
       case 'zoom':
         if (data.dir === 'in') click($('zoom-in'));
         else if (data.dir === 'out') click($('zoom-out'));
@@ -618,7 +742,18 @@
         break;
       case 'brushPreset':
         var presetMap = {
-          'soft-round': 'airbrush', 'hard-round': 'pen', 'flat-wash': 'marker', 'grain': 'spray'
+          'soft-round': 'airbrush',
+          'hard-round': 'pen',
+          'ink': 'ink',
+          'pencil': 'pencil',
+          'watercolor': 'watercolor',
+          'charcoal': 'charcoal',
+          'marker': 'marker',
+          'spray': 'spray',
+          'calligraphy': 'calligraphy',
+          'crayon': 'crayon',
+          'flat-wash': 'marker',
+          'grain': 'spray'
         };
         var preset = presetMap[data.preset] || data.preset;
         if (window.__VP_BRUSH_STORE && data.preset) {

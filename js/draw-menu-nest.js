@@ -30,6 +30,9 @@
         btn.addEventListener('click', function (e) {
           e.preventDefault();
           e.stopPropagation();
+          document.querySelectorAll('details.navigation-submenu[open], details.main-navigation[open]').forEach(function (d) {
+            d.open = false;
+          });
           var act = btn.getAttribute('data-act');
           var f = document.getElementById('engine-frame');
           if (f && f.contentWindow) {

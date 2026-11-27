@@ -636,7 +636,7 @@
                 ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
                 if (obj.fill) ctx.fill();
                 if (obj.strokeWidth !== 0) ctx.stroke();
-            } else if (obj.type === 'triangle' || obj.type === 'star' || obj.type === 'hexagon') {
+            } else if (obj.type === 'triangle' || obj.type === 'star' || obj.type === 'hexagon' || obj.type === 'polygon') {
                 let pts = [];
                 const cx = obj.x + (obj.w || 0) / 2, cy = obj.y + (obj.h || 0) / 2;
                 const rx = Math.abs(obj.w || 0) / 2, ry = Math.abs(obj.h || 0) / 2;
@@ -645,8 +645,9 @@
                 } else if (obj.type === 'star') {
                     pts = starPoints(cx, cy, Math.max(rx, ry), Math.max(rx, ry) * 0.4, 5);
                 } else {
-                    for (let i = 0; i < 6; i++) {
-                        const a = (i / 6) * Math.PI * 2 - Math.PI / 2;
+                    const sides = obj.type === 'polygon' ? Math.max(3, Math.round(obj.sides || 5)) : 6;
+                    for (let i = 0; i < sides; i++) {
+                        const a = (i / sides) * Math.PI * 2 - Math.PI / 2;
                         pts.push({ x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry });
                     }
                 }
@@ -708,7 +709,7 @@
                 });
                 return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
             }
-            if (['rect','roundrect','triangle','star','hexagon'].includes(obj.type)) {
+            if (['rect','roundrect','triangle','star','hexagon','polygon'].includes(obj.type)) {
                 const x = Math.min(obj.x, obj.x + (obj.w||0));
                 const y = Math.min(obj.y, obj.y + (obj.h||0));
                 return { x, y, w: Math.abs(obj.w||0), h: Math.abs(obj.h||0) };
@@ -978,10 +979,11 @@ return null;
                     return [{ x: cx, y: o.y }, { x: o.x + o.w, y: o.y + o.h }, { x: o.x, y: o.y + o.h }];
                 }
                 if (o.type === 'star') return starPoints(cx, cy, Math.max(rx, ry), Math.max(rx, ry) * 0.4, 5);
-                if (o.type === 'hexagon') {
+                if (o.type === 'hexagon' || o.type === 'polygon') {
+                    const sides = o.type === 'polygon' ? Math.max(3, Math.round(o.sides || 5)) : 6;
                     const pts = [];
-                    for (let i = 0; i < 6; i++) {
-                        const a = (i / 6) * Math.PI * 2 - Math.PI / 2;
+                    for (let i = 0; i < sides; i++) {
+                        const a = (i / sides) * Math.PI * 2 - Math.PI / 2;
                         pts.push({ x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry });
                     }
                     return pts;
@@ -1021,7 +1023,7 @@ return null;
                     (Math.abs(y - minY) < tol || Math.abs(y - maxY) < tol) && x >= minX - tol && x <= maxX + tol
                 );
             }
-            if (obj.type === 'triangle' || obj.type === 'star' || obj.type === 'hexagon') {
+            if (obj.type === 'triangle' || obj.type === 'star' || obj.type === 'hexagon' || obj.type === 'polygon') {
                 const pts = shapePoints(obj);
                 if (!pts) return false;
                 if (obj.fill && pointInPoly(pts, x, y)) return true;
@@ -1750,7 +1752,7 @@ return null;
                 target.fontSize = Math.max(8, fs * Math.abs(sy));
                 return;
             }
-            if (['rect', 'roundrect', 'circle', 'triangle', 'star', 'hexagon', 'image'].includes(src.type)) {
+            if (['rect', 'roundrect', 'circle', 'triangle', 'star', 'hexagon', 'polygon', 'image'].includes(src.type)) {
                 const left = Math.min(src.x, src.x + (src.w || 0));
                 const top = Math.min(src.y, src.y + (src.h || 0));
                 const width = Math.abs(src.w || 0) * sx;
@@ -2022,14 +2024,14 @@ return null;
         function setTool(name) {
             state.tool = name;
             document.querySelectorAll('[id^="tool-"]').forEach(b => b.classList.remove('active'));
-            const btn = document.getElementById('tool-' + (['rect','roundrect','circle','triangle','star','hexagon','line','arrow'].includes(name) ? 'shapes' : name));
+            const btn = document.getElementById('tool-' + (['rect','roundrect','circle','triangle','star','hexagon','polygon','line','arrow'].includes(name) ? 'shapes' : name));
             if (btn) btn.classList.add('active');
             document.querySelectorAll('#left-toolbar [id^="tool-"]').forEach(button => {
                 button.setAttribute('aria-pressed', String(button === btn));
             });
             document.getElementById('tool-badge').textContent = name.toUpperCase();
             container.style.cursor = name === 'hand' ? 'grab' : name === 'text' ? 'text' : name === 'fill' ? 'cell' : name === 'pen' ? 'crosshair' : 'crosshair';
-            if (['rect','roundrect','circle','triangle','star','hexagon','line','arrow'].includes(name)) {
+            if (['rect','roundrect','circle','triangle','star','hexagon','polygon','line','arrow'].includes(name)) {
                 const icons = {
                     rect: 'fa-regular fa-square', roundrect: 'fa-solid fa-square', circle: 'fa-regular fa-circle',
                     triangle: 'fa-solid fa-play fa-rotate-270', star: 'fa-solid fa-star', hexagon: 'fa-solid fa-stop',
@@ -2360,6 +2362,9 @@ return null;
                 ).data;
                 setColor('#' + [px[0], px[1], px[2]].map(v => v.toString(16).padStart(2, '0')).join(''));
                 setTool('brush');
+                if (window.VerseEngineAPI && typeof window.VerseEngineAPI.postState === 'function') {
+                    window.VerseEngineAPI.postState();
+                }
                 return;
             }
 
@@ -2453,6 +2458,15 @@ return null;
                     updateSelectionUI();
                     render();
                 }
+                return;
+            }
+
+            if (state.tool === 'lasso') {
+                if (!e.shiftKey) state.selectedIds.clear();
+                state.isLasso = true;
+                state.lassoPoints = [{ x: world.x, y: world.y }];
+                updateSelectionUI();
+                render();
                 return;
             }
 
@@ -2550,9 +2564,10 @@ return null;
                 state._stabBuf = [];
                 state.objects.push(state.currentObj);
                 beginActiveStroke(state.currentObj);
-            } else if (['rect','roundrect','circle','triangle','star','hexagon'].includes(state.tool)) {
+            } else if (['rect','roundrect','circle','triangle','star','hexagon','polygon'].includes(state.tool)) {
                 state.currentObj = {
                     ...base, type: state.tool, x: world.x, y: world.y, w: 0, h: 0,
+                    sides: state.tool === 'polygon' ? (state.polygonSides || 5) : undefined,
                     cornerRadius: state.tool === 'roundrect' ? 16 : 0,
                     rotation: 0, blur: 0, fill: state.color,
                     pivotX: null, pivotY: null
@@ -2579,6 +2594,15 @@ return null;
                 state.lastMouse = pos;
                 invalidateScene();
                 render();
+                return;
+            }
+
+            if (state.isLasso && state.lassoPoints) {
+                const last = state.lassoPoints[state.lassoPoints.length - 1];
+                if (!last || Math.hypot(world.x - last.x, world.y - last.y) > 2 / state.zoom) {
+                    state.lassoPoints.push({ x: world.x, y: world.y });
+                    render();
+                }
                 return;
             }
 
@@ -2779,7 +2803,7 @@ return null;
                         pts.push(point);
                         appendActiveStroke(state.currentObj, point);
                     }
-                } else if (['rect','roundrect','circle','triangle','star','hexagon'].includes(state.currentObj.type)) {
+                } else if (['rect','roundrect','circle','triangle','star','hexagon','polygon'].includes(state.currentObj.type)) {
                     let w = world.x - state.startWorld.x;
                     let h = world.y - state.startWorld.y;
                     // Shift: lock 1:1 aspect ratio
@@ -2809,6 +2833,28 @@ return null;
             if (state.isPanning) {
                 state.isPanning = false;
                 container.style.cursor = state.tool === 'hand' ? 'grab' : 'crosshair';
+            }
+
+            if (state.isLasso && state.lassoPoints) {
+                const poly = state.lassoPoints;
+                if (poly.length >= 3) {
+                    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+                    poly.forEach(pt => {
+                        if (pt.x < minX) minX = pt.x; if (pt.y < minY) minY = pt.y;
+                        if (pt.x > maxX) maxX = pt.x; if (pt.y > maxY) maxY = pt.y;
+                    });
+                    queryObjectsInBounds({ x: minX, y: minY, w: maxX - minX, h: maxY - minY }).forEach(({ obj: o, bounds: b }) => {
+                        const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+                        if (pointInPolygon({ x: cx, y: cy }, poly)) {
+                            state.selectedIds.add(o.id);
+                        }
+                    });
+                    updateSelectionUI();
+                }
+                state.isLasso = false;
+                state.lassoPoints = null;
+                render();
+                return;
             }
 
             if (state.isMarquee && state.marqueeStart) {
@@ -2846,7 +2892,7 @@ return null;
                     if (state.currentObj.type === 'path' && state.currentObj.points.length < 2) {
                         state.objects = state.objects.filter(o => o.id !== state.currentObj.id);
                     }
-                    if ((['rect','roundrect','circle','triangle','star','hexagon'].includes(state.currentObj.type)) &&
+                    if ((['rect','roundrect','circle','triangle','star','hexagon','polygon'].includes(state.currentObj.type)) &&
                         Math.abs(state.currentObj.w || 0) < 1 && Math.abs(state.currentObj.h || 0) < 1) {
                         state.objects = state.objects.filter(o => o.id !== state.currentObj.id);
                     }
@@ -3930,7 +3976,7 @@ return null;
         shapesBtn.onclick = (e) => {
             e.stopPropagation();
             // keep current shape tool; menu opens on hover
-            if (state.tool !== 'rect' && !['roundrect','circle','triangle','star','hexagon','line','arrow'].includes(state.tool)) {
+            if (state.tool !== 'rect' && !['roundrect','circle','triangle','star','hexagon','polygon','line','arrow'].includes(state.tool)) {
                 setTool('rect');
             }
         };
@@ -5151,7 +5197,7 @@ return null;
                 }
                 if (obj.fill) target.fill();
                 if (obj.strokeWidth !== 0) target.stroke();
-            } else if (['rect','roundrect','triangle','star','hexagon'].includes(obj.type)) {
+            } else if (['rect','roundrect','triangle','star','hexagon','polygon'].includes(obj.type)) {
                 if (obj.type === 'rect' || obj.type === 'roundrect') {
                     target.beginPath();
                     roundRectPath(target, obj.x, obj.y, obj.w, obj.h, obj.cornerRadius || 0);
@@ -5172,8 +5218,9 @@ return null;
                     } else if (obj.type === 'star') {
                         points = starPoints(cx, cy, Math.max(rx, ry), Math.max(rx, ry) * 0.4, 5);
                     } else {
-                        points = Array.from({ length: 6 }, (_, i) => {
-                            const angle = (i / 6) * Math.PI * 2 - Math.PI / 2;
+                        const sides = obj.type === 'polygon' ? Math.max(3, Math.round(obj.sides || 5)) : 6;
+                        points = Array.from({ length: sides }, (_, i) => {
+                            const angle = (i / sides) * Math.PI * 2 - Math.PI / 2;
                             return { x: cx + Math.cos(angle) * rx, y: cy + Math.sin(angle) * ry };
                         });
                     }
@@ -7611,6 +7658,19 @@ return null;
                 ctx.lineWidth = 1 / state.zoom;
                 ctx.setLineDash([4 / state.zoom, 4 / state.zoom]);
                 ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+                ctx.restore();
+            }
+            if (state.isLasso && state.lassoPoints && state.lassoPoints.length > 1) {
+                ctx.save();
+                ctx.strokeStyle = '#3b82f6';
+                ctx.fillStyle = 'rgba(59,130,246,0.1)';
+                ctx.lineWidth = 1.5 / state.zoom;
+                ctx.setLineDash([5 / state.zoom, 4 / state.zoom]);
+                ctx.beginPath();
+                state.lassoPoints.forEach((pt, idx) => idx ? ctx.lineTo(pt.x, pt.y) : ctx.moveTo(pt.x, pt.y));
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
                 ctx.restore();
             }
             if (state.exportRegion) {

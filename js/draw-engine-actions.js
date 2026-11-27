@@ -55,6 +55,10 @@
     }
     if (idMap[action] && clickId(idMap[action])) return;
 
+    if (action === 'zoom-in') { clickId('zoom-in'); return; }
+    if (action === 'zoom-out') { clickId('zoom-out'); return; }
+    if (action === 'zoom-reset' || action === 'zoom-fit') { clickId('zoom-reset'); return; }
+
     if (action === 'new') {
       if (confirm('新規キャンバスにしますか？')) clickId('btn-clear');
       return;

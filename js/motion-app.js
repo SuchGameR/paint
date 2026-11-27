@@ -21,6 +21,8 @@
     selectedObjectId: null,
     objects: [], // motion objects with keyframes
     zoom: 1,
+    panX: 0,
+    panY: 0,
     dpr: Math.min(window.devicePixelRatio || 1, 2)
   };
 
@@ -125,6 +127,7 @@
     const s = Math.min(maxW / state.width, maxH / state.height, 1);
     stage.style.width = (state.width * s) + 'px';
     stage.style.height = (state.height * s) + 'px';
+    stage.style.transform = `translate(${state.panX}px, ${state.panY}px)`;
   }
 
   function getCelCanvas(layer, frame, create) {
@@ -154,8 +157,27 @@
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, state.width, state.height);
 
-    // Onion skins for cel layers
+    // Onion skins for cel layers (tinted on an offscreen canvas so background stays white)
     if (state.onion) {
+      if (!renderStage._onionCanvas) renderStage._onionCanvas = document.createElement('canvas');
+      const oc = renderStage._onionCanvas;
+      if (oc.width !== state.width || oc.height !== state.height) {
+        oc.width = state.width;
+        oc.height = state.height;
+      }
+      const octx = oc.getContext('2d');
+      const drawTintedOnion = (cel, tint, alpha) => {
+        octx.clearRect(0, 0, state.width, state.height);
+        octx.globalCompositeOperation = 'source-over';
+        octx.drawImage(cel, 0, 0);
+        octx.globalCompositeOperation = 'source-atop';
+        octx.fillStyle = tint;
+        octx.fillRect(0, 0, state.width, state.height);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(oc, 0, 0);
+        ctx.restore();
+      };
       state.layers.forEach(layer => {
         if (!layer.visible || layer.kind !== 'cel') return;
         for (let d = state.onionBefore; d >= 1; d--) {
@@ -163,26 +185,14 @@
           if (f < 0) continue;
           const cel = getCelCanvas(layer, f, false);
           if (!cel) continue;
-          ctx.save();
-          ctx.globalAlpha = 0.15 * (1 - (d - 1) / Math.max(1, state.onionBefore));
-          ctx.drawImage(cel, 0, 0);
-          ctx.globalCompositeOperation = 'source-atop';
-          ctx.fillStyle = 'rgba(239,68,68,0.35)';
-          ctx.fillRect(0, 0, state.width, state.height);
-          ctx.restore();
+          drawTintedOnion(cel, 'rgba(239,68,68,0.45)', 0.22 * (1 - (d - 1) / Math.max(1, state.onionBefore)));
         }
         for (let d = 1; d <= state.onionAfter; d++) {
           const f = state.frame + d;
           if (f >= state.duration) continue;
           const cel = getCelCanvas(layer, f, false);
           if (!cel) continue;
-          ctx.save();
-          ctx.globalAlpha = 0.12 * (1 - (d - 1) / Math.max(1, state.onionAfter));
-          ctx.drawImage(cel, 0, 0);
-          ctx.globalCompositeOperation = 'source-atop';
-          ctx.fillStyle = 'rgba(34,197,94,0.35)';
-          ctx.fillRect(0, 0, state.width, state.height);
-          ctx.restore();
+          drawTintedOnion(cel, 'rgba(34,197,94,0.45)', 0.18 * (1 - (d - 1) / Math.max(1, state.onionAfter)));
         }
       });
     }
@@ -415,6 +425,11 @@
   }
 
   stage.addEventListener('pointerdown', e => {
+    if (state.tool === 'hand' || e.button === 1) {
+      stage._pan = { sx: e.clientX, sy: e.clientY, px: state.panX, py: state.panY };
+      stage.setPointerCapture(e.pointerId);
+      return;
+    }
     if (state.tool === 'brush') {
       drawing = true;
       lastPt = canvasPoint(e);
@@ -445,6 +460,7 @@
         if (layer) state.selectedLayerId = layer.id;
         if (state.tool === 'move') {
           stage._drag = { o: hit, ox: pt.x - evalObject(hit, state.frame).x, oy: pt.y - evalObject(hit, state.frame).y };
+          stage.setPointerCapture(e.pointerId);
         }
         renderAll();
       }
@@ -452,6 +468,12 @@
   });
 
   stage.addEventListener('pointermove', e => {
+    if (stage._pan) {
+      state.panX = stage._pan.px + (e.clientX - stage._pan.sx);
+      state.panY = stage._pan.py + (e.clientY - stage._pan.sy);
+      resizeStageDisplay();
+      return;
+    }
     if (drawing && state.tool === 'brush') {
       const pt = canvasPoint(e);
       const layer = selectedLayer();
@@ -467,19 +489,25 @@
       const o = stage._drag.o;
       o.x = pt.x - stage._drag.ox;
       o.y = pt.y - stage._drag.oy;
-      // live update current keys if exist
+      const easing = (document.getElementById('prop-easing') || {}).value || 'easeOut';
+      // Update existing key at current frame, or insert one if other keyframes exist so evalObject reflects the drag
       const bump = (prop, v) => {
         const arr = o.keys[prop];
         const k = arr.find(k => k.f === state.frame);
         if (k) k.v = v;
+        else if (arr.length > 0) arr.push({ f: state.frame, v, easing });
       };
       bump('x', o.x); bump('y', o.y);
       renderStage();
+      renderTimeline();
       syncProps();
     }
   });
 
   stage.addEventListener('pointerup', e => {
+    if (stage._pan) {
+      stage._pan = null;
+    }
     if (drawing) {
       drawing = false;
       const layer = selectedLayer();
@@ -497,25 +525,40 @@
     });
   });
 
-  document.getElementById('btn-onion').onclick = () => {
-    state.onion = !state.onion;
-    document.getElementById('btn-onion').classList.toggle('active', state.onion);
+  function updateOnionBadge() {
     document.getElementById('onion-badge').textContent = state.onion
       ? ('Onion ON · 前' + state.onionBefore + ' / 後' + state.onionAfter)
       : 'Onion OFF';
+  }
+
+  document.getElementById('btn-onion').onclick = () => {
+    state.onion = !state.onion;
+    document.getElementById('btn-onion').classList.toggle('active', state.onion);
+    updateOnionBadge();
     renderStage();
   };
 
   document.getElementById('onion-before').onchange = e => {
     state.onionBefore = Math.max(0, Number(e.target.value) || 0);
+    updateOnionBadge();
     renderStage();
   };
   document.getElementById('onion-after').onchange = e => {
     state.onionAfter = Math.max(0, Number(e.target.value) || 0);
+    updateOnionBadge();
     renderStage();
   };
 
   document.getElementById('btn-add-key').onclick = addKeyAtCurrent;
+  document.getElementById('prop-easing').onchange = e => {
+    const o = selectedObject();
+    if (!o) return;
+    const easing = e.target.value;
+    Object.values(o.keys).forEach(arr => {
+      const k = arr.find(item => item.f === state.frame);
+      if (k) k.easing = easing;
+    });
+  };
 
   ['prop-x','prop-y','prop-rot','prop-scale','prop-opacity'].forEach(id => {
     document.getElementById(id).onchange = e => {
@@ -619,19 +662,38 @@
     a.click();
   };
 
+  function setToolUi(name) {
+    state.tool = name;
+    document.querySelectorAll('.tool-btn[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === name));
+  }
+
+  let tlScrubbing = false;
+  function scrubTimeline(e) {
+    const rect = tlCanvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const f = Math.floor(x / 12);
+    setFrame(f);
+  }
+  tlCanvas.addEventListener('pointerdown', e => {
+    tlScrubbing = true;
+    tlCanvas.setPointerCapture(e.pointerId);
+    scrubTimeline(e);
+  });
+  tlCanvas.addEventListener('pointermove', e => {
+    if (tlScrubbing) scrubTimeline(e);
+  });
+  tlCanvas.addEventListener('pointerup', () => { tlScrubbing = false; });
+  tlCanvas.addEventListener('pointercancel', () => { tlScrubbing = false; });
+
   window.addEventListener('keydown', e => {
     if (e.target.matches('input,textarea,select')) return;
     if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
     if (e.key === 'ArrowLeft') setFrame(state.frame - 1);
     if (e.key === 'ArrowRight') setFrame(state.frame + 1);
-    if (e.key === 'b' || e.key === 'B') {
-      state.tool = 'brush';
-      document.querySelectorAll('.tool-btn[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === 'brush'));
-    }
-    if (e.key === 'v' || e.key === 'V') {
-      state.tool = 'select';
-      document.querySelectorAll('.tool-btn[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === 'select'));
-    }
+    if (e.key === 'b' || e.key === 'B') setToolUi('brush');
+    if (e.key === 'v' || e.key === 'V') setToolUi('select');
+    if (e.key === 'm' || e.key === 'M') setToolUi('move');
+    if (e.key === 'h' || e.key === 'H') setToolUi('hand');
   });
 
   window.addEventListener('resize', () => resizeStageDisplay());
@@ -639,6 +701,25 @@
   // Init
   addLayer('cel');
   addLayer('motion');
+  try {
+    const importedPng = sessionStorage.getItem('vp-import-png');
+    if (importedPng) {
+      sessionStorage.removeItem('vp-import-png');
+      const img = new Image();
+      img.onload = () => {
+        const layer = addLayer('motion');
+        const o = state.objects.find(x => x.id === layer.objectIds[0]);
+        if (o) {
+          o.image = img;
+          o.w = Math.min(state.width * 0.7, img.width || state.width * 0.5);
+          o.h = o.w * ((img.height || 1) / Math.max(1, img.width || 1));
+          o.name = 'イラスト取り込み';
+          renderAll();
+        }
+      };
+      img.src = importedPng;
+    }
+  } catch (e) {}
   document.getElementById('tl-fps').value = state.fps;
   document.getElementById('tl-duration').value = state.duration;
   renderAll();
