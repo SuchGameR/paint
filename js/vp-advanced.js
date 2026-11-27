@@ -497,6 +497,11 @@
       showToast('ブラシの読み込みに失敗しました', 'error');
     } else if (data.type === 'autosave-restored') {
       showToast(data.ok ? '自動保存を復元しました' : '自動保存が見つかりません', data.ok ? '' : 'error');
+    } else if (data.type === 'eyedropper-picked') {
+      var parts = [];
+      if (data.color) parts.push('色: ' + String(data.color).toUpperCase());
+      if (data.size) parts.push('サイズ: ' + data.size + 'px');
+      if (parts.length) showToast(parts.join(' · '));
     } else if (data.type === 'view-rotation') {
       var angle = Math.round(Number(data.angle) || 0);
       var pill = document.getElementById('vp-rot-pill');

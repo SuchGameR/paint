@@ -311,6 +311,7 @@
       s.dispatchEvent(new Event('input', { bubbles: true }));
       s.dispatchEvent(new Event('change', { bubbles: true }));
     });
+    if (typeof window.__VP_UPDATE_CURSOR === 'function') window.__VP_UPDATE_CURSOR();
   }
 
   var layerThumbCache = { sig: '', map: {} };
@@ -695,6 +696,13 @@
       case 'cursorMode':
         var stCm = getState();
         if (stCm && data.mode) stCm.cursorMode = String(data.mode);
+        break;
+      case 'eyedropperConfig':
+        var stEd = getState();
+        if (stEd) {
+          if (data.mode) stEd.eyedropperMode = String(data.mode);
+          if (data.zoom != null) stEd.eyedropperZoom = Math.max(2, Math.min(24, Number(data.zoom) || 8));
+        }
         break;
       case 'zoom':
         if (data.dir === 'in') click($('zoom-in'));

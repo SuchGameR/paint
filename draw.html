@@ -147,6 +147,36 @@
           if (radio.checked) send({ type: 'cursorMode', mode: radio.value });
         });
       });
+      document.querySelectorAll('input[name="eyedropper-mode"], input[name="quick-eyedropper-mode"]').forEach(function (radio) {
+        if (radio.__vpRadioWired) return;
+        radio.__vpRadioWired = true;
+        radio.addEventListener('change', function () {
+          if (!radio.checked) return;
+          document.querySelectorAll('input[name="eyedropper-mode"], input[name="quick-eyedropper-mode"]').forEach(function (other) {
+            other.checked = (other.value === radio.value);
+          });
+          send({ type: 'eyedropperConfig', mode: radio.value });
+        });
+      });
+      var qEz = document.getElementById('quick-eyedropper-zoom');
+      var ez = document.getElementById('eyedropper-zoom');
+      if (qEz && !qEz.__vpWired) {
+        qEz.__vpWired = true;
+        qEz.addEventListener('change', function () {
+          var z = parseInt(qEz.value, 10) || 8;
+          if (ez) ez.value = String(z);
+          send({ type: 'eyedropperConfig', zoom: z });
+        });
+      }
+      if (ez && !ez.__vpWired) {
+        ez.__vpWired = true;
+        ez.addEventListener('input', function () {
+          var z = parseInt(ez.value, 10) || 8;
+          var valEl = document.getElementById('eyedropper-zoom-val');
+          if (valEl) valEl.textContent = z + '×';
+          send({ type: 'eyedropperConfig', zoom: z });
+        });
+      }
       var modeVec = document.getElementById('draw-mode-vector');
       var modePaint = document.getElementById('draw-mode-paint');
       function setModeUi(m) {
@@ -209,6 +239,14 @@
         } else if (ev.data.type === 'state') {
           setModeUi(ev.data.mode);
           if (ev.data.tool) setActiveToolUi(ev.data.tool);
+          if (ev.data.strokeWidth) {
+            syncingFromEngine = true;
+            ['quick-brush-size-range', 'quick-brush-size-number', 'brush-size'].forEach(function (id) {
+              var el = document.getElementById(id);
+              if (el && Number(el.value) !== Number(ev.data.strokeWidth)) el.value = ev.data.strokeWidth;
+            });
+            syncingFromEngine = false;
+          }
           if (ev.data.color && palIn && palIn.value.toLowerCase() !== String(ev.data.color).toLowerCase()) {
             syncingFromEngine = true;
             palIn.value = ev.data.color;

@@ -2391,9 +2391,15 @@
                     </div>
                 </div>
                 <div class="quick-tool-settings" data-quick-settings="eyedropper" hidden>
-                    <label class="quick-setting-label" for="quick-eyedropper-zoom">スポイトズーム</label>
-                    <select class="quick-setting-select" id="quick-eyedropper-zoom"><option>4×</option><option selected>8×</option><option>12×</option><option>16×</option></select>
-                    <p class="quick-setting-hint">最近使った色はスポイト設定に記録されます</p>
+                    <span class="quick-setting-label">取得対象</span>
+                    <div class="setting-segments" role="radiogroup" aria-label="スポイトの取得対象">
+                        <label class="setting-option"><input type="radio" name="quick-eyedropper-mode" value="both" checked><span>色＋サイズ</span></label>
+                        <label class="setting-option"><input type="radio" name="quick-eyedropper-mode" value="color"><span>色のみ</span></label>
+                        <label class="setting-option"><input type="radio" name="quick-eyedropper-mode" value="size"><span>サイズのみ</span></label>
+                    </div>
+                    <label class="quick-setting-label" for="quick-eyedropper-zoom" style="margin-top:6px;display:block">スポイトズーム</label>
+                    <select class="quick-setting-select" id="quick-eyedropper-zoom"><option value="4">4×</option><option value="8" selected>8×</option><option value="12">12×</option><option value="16">16×</option></select>
+                    <p class="quick-setting-hint">ベクターの線から色やペンサイズを取り出せます</p>
                 </div>
                 <div class="quick-tool-settings" data-quick-settings="text" hidden>
                     <label class="quick-setting-label" for="quick-text-font">フォント</label>
@@ -2588,8 +2594,13 @@
                 </div>
 
                 <div class="tool-settings-content" data-settings-for="eyedropper" hidden>
-                    <p class="tool-settings-description">拡大表示で狙ったピクセルを確認し、使用色を記録します。</p>
-                    <div class="setting-row"><span class="setting-row-label">スポイトズーム</span><span class="setting-value">8×</span></div>
+                    <p class="tool-settings-description">拡大ルーペで狙ったピクセルやベクター線の太さを取り出します。</p>
+                    <div class="setting-segments" role="radiogroup" aria-label="取得対象">
+                        <label class="setting-option"><input type="radio" name="eyedropper-mode" value="both" checked><span>色＋サイズ</span></label>
+                        <label class="setting-option"><input type="radio" name="eyedropper-mode" value="color"><span>色のみ</span></label>
+                        <label class="setting-option"><input type="radio" name="eyedropper-mode" value="size"><span>サイズのみ</span></label>
+                    </div>
+                    <div class="setting-row"><span class="setting-row-label">スポイトズーム</span><span class="setting-value" id="eyedropper-zoom-val">8×</span></div>
                     <div class="magnifier-preview" aria-label="スポイトの拡大プレビュー"></div>
                     <div class="setting-group">
                         <div class="setting-label-row"><label class="setting-label" for="eyedropper-zoom">拡大率</label><output class="setting-value">8×</output></div>

@@ -2639,12 +2639,52 @@ return null;
             }
 
             if (state.tool === 'eyedropper') {
-                const px = ctx.getImageData(
-                    Math.floor(pos.x * state.dpr),
-                    Math.floor(pos.y * state.dpr), 1, 1
-                ).data;
-                setColor('#' + [px[0], px[1], px[2]].map(v => v.toString(16).padStart(2, '0')).join(''));
+                const pickMode = state.eyedropperMode || 'both';
+                const wantColor = pickMode !== 'size';
+                const wantSize = pickMode !== 'color';
+                let pickedColor = null;
+                let pickedSize = null;
+                const candidates = orderedSceneEntries(queryObjectsInBounds({ x: world.x, y: world.y, w: 0, h: 0 }));
+                for (let i = candidates.length - 1; i >= 0; i--) {
+                    const cand = candidates[i].obj;
+                    if (hitTest(cand, world.x, world.y)) {
+                        pickedColor = cand.fill || cand.color || null;
+                        if (cand.strokeWidth != null && cand.strokeWidth > 0) {
+                            pickedSize = Math.round(cand.strokeWidth);
+                        }
+                        break;
+                    }
+                }
+                if (wantColor && !pickedColor) {
+                    const gx = Math.max(0, Math.min(canvas.width - 1, Math.floor(pos.x * state.dpr)));
+                    const gy = Math.max(0, Math.min(canvas.height - 1, Math.floor(pos.y * state.dpr)));
+                    const px = ctx.getImageData(gx, gy, 1, 1).data;
+                    pickedColor = '#' + [px[0], px[1], px[2]].map(v => v.toString(16).padStart(2, '0')).join('');
+                }
+                if (wantColor && pickedColor) setColor(pickedColor);
+                if (wantSize && pickedSize) {
+                    state.strokeWidth = Math.max(1, Math.min(500, pickedSize));
+                    const sl = document.getElementById('size-slider');
+                    if (sl) sl.value = state.strokeWidth;
+                    const sv = document.getElementById('size-val');
+                    if (sv) sv.textContent = state.strokeWidth;
+                    const sn = document.getElementById('size-num');
+                    if (sn) sn.value = state.strokeWidth;
+                    if (window.parent && window.parent !== window) {
+                        window.parent.postMessage({ source: 'verse-engine', type: 'brushSize', size: state.strokeWidth }, '*');
+                    }
+                }
+                if (window.parent && window.parent !== window) {
+                    window.parent.postMessage({
+                        source: 'verse-engine',
+                        type: 'eyedropper-picked',
+                        color: wantColor ? pickedColor : null,
+                        size: wantSize ? pickedSize : null
+                    }, '*');
+                }
+                hideEyedropperLoupe();
                 setTool('brush');
+                updateCursor(pos.x, pos.y);
                 if (window.VerseEngineAPI && typeof window.VerseEngineAPI.postState === 'function') {
                     window.VerseEngineAPI.postState();
                 }
@@ -3399,10 +3439,113 @@ return null;
             state.panX = (cx + dx * c - dy * s) - before.x * state.zoom;
             state.panY = (cy + dx * s + dy * c) - before.y * state.zoom;
             render();
+            updateCursor(mx, my);
         }, { passive: false });
 
+        let _loupeWrap = null;
+        let _loupeCanvas = null;
+        let _loupeLabel = null;
+        function hideEyedropperLoupe() {
+            if (_loupeWrap) _loupeWrap.style.display = 'none';
+        }
+        function updateEyedropperLoupe(x, y) {
+            if (state.tool !== 'eyedropper') {
+                hideEyedropperLoupe();
+                return;
+            }
+            if (!_loupeWrap) {
+                _loupeWrap = document.createElement('div');
+                _loupeWrap.id = 'vp-eyedropper-loupe';
+                _loupeWrap.style.cssText = 'position:fixed;z-index:9998;pointer-events:none;display:none;flex-direction:column;align-items:center;gap:4px;';
+                _loupeCanvas = document.createElement('canvas');
+                _loupeCanvas.width = 112;
+                _loupeCanvas.height = 112;
+                _loupeCanvas.style.cssText = 'width:112px;height:112px;border-radius:50%;box-shadow:0 8px 28px rgba(0,0,0,0.6),0 0 0 2px rgba(255,255,255,0.85);background:#111;';
+                _loupeLabel = document.createElement('div');
+                _loupeLabel.style.cssText = 'padding:2px 7px;border-radius:999px;background:rgba(17,17,17,0.92);border:1px solid rgba(255,255,255,0.16);color:#f3f4f6;font:600 10px/1.3 ui-monospace,monospace;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,0.4);';
+                _loupeWrap.append(_loupeCanvas, _loupeLabel);
+                document.body.appendChild(_loupeWrap);
+            }
+            const zoomFactor = Math.max(2, Math.min(24, Number(state.eyedropperZoom) || 8));
+            const size = 112;
+            const dpr = state.dpr || 1;
+            const samplePx = Math.max(5, Math.round(size / zoomFactor));
+            const halfSample = Math.floor(samplePx / 2);
+            const sx = Math.floor(x * dpr) - halfSample;
+            const sy = Math.floor(y * dpr) - halfSample;
+            const lctx = _loupeCanvas.getContext('2d');
+            lctx.clearRect(0, 0, size, size);
+            lctx.imageSmoothingEnabled = false;
+            lctx.drawImage(canvas, sx, sy, samplePx, samplePx, 0, 0, size, size);
+
+            // Pixel grid inside loupe
+            const cell = size / samplePx;
+            lctx.strokeStyle = 'rgba(255,255,255,0.16)';
+            lctx.lineWidth = 1;
+            lctx.beginPath();
+            for (let i = 1; i < samplePx; i++) {
+                const p = Math.round(i * cell) + 0.5;
+                lctx.moveTo(p, 0); lctx.lineTo(p, size);
+                lctx.moveTo(0, p); lctx.lineTo(size, p);
+            }
+            lctx.stroke();
+
+            // Center 1px reticle
+            const cx = halfSample * cell;
+            lctx.strokeStyle = '#000000';
+            lctx.lineWidth = 2;
+            lctx.strokeRect(cx + 0.5, cx + 0.5, cell - 1, cell - 1);
+            lctx.strokeStyle = '#ffffff';
+            lctx.lineWidth = 1;
+            lctx.strokeRect(cx + 0.5, cx + 0.5, cell - 1, cell - 1);
+
+            // Read center pixel color & optional vector size
+            const gx = Math.max(0, Math.min(canvas.width - 1, Math.floor(x * dpr)));
+            const gy = Math.max(0, Math.min(canvas.height - 1, Math.floor(y * dpr)));
+            const px = ctx.getImageData(gx, gy, 1, 1).data;
+            let hex = '#' + [px[0], px[1], px[2]].map(v => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+            let vecSize = null;
+            const wPt = screenToWorld(x, y);
+            const cands = orderedSceneEntries(queryObjectsInBounds({ x: wPt.x, y: wPt.y, w: 0, h: 0 }));
+            for (let i = cands.length - 1; i >= 0; i--) {
+                if (hitTest(cands[i].obj, wPt.x, wPt.y)) {
+                    const o = cands[i].obj;
+                    if (o.fill || o.color) hex = String(o.fill || o.color).toUpperCase();
+                    if (o.strokeWidth != null && o.strokeWidth > 0) vecSize = Math.round(o.strokeWidth);
+                    break;
+                }
+            }
+
+            _loupeCanvas.style.border = '4px solid ' + hex;
+            const mode = state.eyedropperMode || 'both';
+            const parts = [];
+            if (mode !== 'size') parts.push(hex);
+            if (mode !== 'color') parts.push(vecSize != null ? `${vecSize}px` : '--px');
+            _loupeLabel.textContent = parts.join(' · ');
+
+            const lx = Math.min(window.innerWidth - 124, Math.max(8, x + 20));
+            const ly = Math.max(8, y - 130 < 8 ? y + 24 : y - 130);
+            _loupeWrap.style.left = lx + 'px';
+            _loupeWrap.style.top = ly + 'px';
+            _loupeWrap.style.display = 'flex';
+        }
+
         function updateCursor(x, y) {
-            if (x === undefined) { x = state.lastMouse.x; y = state.lastMouse.y; }
+            if (x === undefined || y === undefined) {
+                if (state.lastMouse && (state.lastMouse.x > 0 || state.lastMouse.y > 0)) {
+                    x = state.lastMouse.x;
+                    y = state.lastMouse.y;
+                } else {
+                    x = window.innerWidth / 2;
+                    y = window.innerHeight / 2;
+                }
+            }
+            if (state.tool === 'eyedropper') {
+                brushCursor.style.display = 'none';
+                updateEyedropperLoupe(x, y);
+                return;
+            }
+            hideEyedropperLoupe();
             if (['brush', 'eraser'].includes(state.tool)) {
                 brushCursor.style.display = 'block';
                 const r = Math.max(4, state.strokeWidth * state.zoom);
@@ -3415,6 +3558,15 @@ return null;
                 brushCursor.style.display = 'none';
             }
         }
+        window.__VP_UPDATE_CURSOR = updateCursor;
+        container.addEventListener('pointerenter', (e) => {
+            const pos = getPos(e);
+            state.lastMouse = pos;
+            updateCursor(pos.x, pos.y);
+        });
+        container.addEventListener('pointerleave', () => {
+            hideEyedropperLoupe();
+        });
 
         function updateSelectionUI() {
             const el = document.getElementById('selection-actions');
