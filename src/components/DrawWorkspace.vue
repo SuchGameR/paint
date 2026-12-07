@@ -6,26 +6,33 @@ import RightTools from './RightTools.vue'
 
 const emit = defineEmits<{ back: [] }>()
 
+const canvasRef = ref<InstanceType<typeof CanvasView> | null>(null)
+
 const state = reactive({
   tool: 'brush' as 'brush' | 'eraser' | 'hand' | 'select' | 'eyedropper',
   color: '#ff6600',
-  brushSize: 8,
-  hardness: 0.72,
+  brushSize: 12,
+  hardness: 0.85,
   opacity: 1,
   mode: 'raster' as 'vector' | 'raster',
   zoom: 1,
-  panX: 0,
-  panY: 0,
 })
 
 function setTool(t: typeof state.tool) {
   state.tool = t
 }
+
+function onZoom(z: number) {
+  state.zoom = z
+}
+
+function resetView() {
+  canvasRef.value?.resetView()
+}
 </script>
 
 <template>
   <div class="workspace">
-    <!-- Top bar -->
     <header class="topbar">
       <div class="left">
         <button class="logo-btn" @click="emit('back')" title="スタートに戻る">
@@ -33,6 +40,7 @@ function setTool(t: typeof state.tool) {
           <span class="logo-text">VersePaint</span>
         </button>
       </div>
+
       <div class="center">
         <div class="mode-switch">
           <button
@@ -45,8 +53,12 @@ function setTool(t: typeof state.tool) {
           >ラスター</button>
         </div>
       </div>
+
       <div class="right">
-        <span class="hint">{{ state.tool }} · size {{ state.brushSize }}</span>
+        <button class="ghost-btn" @click="resetView" title="表示をリセット">
+          {{ Math.round(state.zoom * 100) }}%
+        </button>
+        <span class="hint">{{ state.tool }} · {{ state.brushSize }}px</span>
       </div>
     </header>
 
@@ -62,11 +74,13 @@ function setTool(t: typeof state.tool) {
 
       <div class="canvas-area">
         <CanvasView
+          ref="canvasRef"
           :tool="state.tool"
           :color="state.color"
           :brush-size="state.brushSize"
           :hardness="state.hardness"
           :opacity="state.opacity"
+          @update:zoom="onZoom"
         />
       </div>
 
@@ -143,6 +157,24 @@ function setTool(t: typeof state.tool) {
   background: #262626;
   color: #fff;
 }
+.right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.ghost-btn {
+  background: #1a1a1a;
+  border: 1px solid #333;
+  color: #ccc;
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.ghost-btn:hover {
+  background: #222;
+  border-color: #444;
+}
 .hint {
   font-size: 11px;
   color: #666;
@@ -155,7 +187,6 @@ function setTool(t: typeof state.tool) {
 .canvas-area {
   flex: 1;
   position: relative;
-  background: #171717;
   overflow: hidden;
 }
 </style>
