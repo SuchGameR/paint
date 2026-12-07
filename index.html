@@ -1,83 +1,14 @@
-<!DOCTYPE html>
-<html lang="ja" class="dark">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#0a0a0a">
-  <title>VersePaint</title>
-  <link rel="icon" type="image/png" href="./versepaint-logo.png">
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = { darkMode: 'class', theme: { extend: { colors: { geist: {
-      50:'#fafafa',100:'#f5f5f5',200:'#e5e5e5',300:'#d4d4d4',400:'#a3a3a3',500:'#737373',
-      600:'#525252',700:'#404040',800:'#262626',900:'#171717',950:'#0a0a0a'
-    }}}}};
-  </script>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-  <style>
-    .ws-card { transition: border-color .15s, background .15s; cursor: pointer; }
-    .ws-card.active { border-color: #fff !important; background: rgba(255,255,255,.07); }
-    .ws-card:hover { border-color: rgba(255,255,255,.4); }
-  </style>
-</head>
-<body class="bg-black text-gray-100 min-h-screen">
-  <div class="fixed inset-0 flex items-center justify-center p-4" style="background:#0a0a0a">
-    <div class="rounded-2xl p-6 w-[min(480px,96vw)] flex flex-col gap-5 border border-white/10" style="background:#111">
-      <div class="text-center">
-        <h1 class="text-xl font-semibold tracking-tight">VersePaint</h1>
-        <p class="text-[12px] text-geist-400 mt-1">作業環境を選んで開始</p>
-      </div>
-      <div class="grid grid-cols-2 gap-3">
-        <button type="button" class="ws-card start-workspace active rounded-xl border border-white/20 p-4 text-left" data-ws="draw" id="start-go-draw">
-          <div class="text-[13px] font-medium mb-1"><i class="fa-solid fa-pen-nib mr-1.5"></i>イラスト</div>
-          <div class="text-[11px] text-geist-500">新UI · フル機能 · 無限キャンバス</div>
-        </button>
-        <button type="button" class="ws-card start-workspace rounded-xl border border-white/15 p-4 text-left" data-ws="motion" id="start-go-motion">
-          <div class="text-[13px] font-medium mb-1"><i class="fa-solid fa-film mr-1.5"></i>モーション</div>
-          <div class="text-[11px] text-geist-500">キーフレーム・セル・オニオン</div>
-        </button>
-      </div>
-      <div id="start-draw-options" class="flex flex-col gap-3">
-        <button id="btn-start-create" type="button" class="w-full py-3.5 rounded-xl bg-white text-black font-medium text-[14px]">イラストを開始</button>
-      </div>
-      <div id="start-motion-options" style="display:none" class="flex-col gap-3">
-        <div class="grid grid-cols-3 gap-2">
-          <div><label class="text-[11px] text-geist-400">幅</label><input id="motion-w" type="number" value="1920" class="w-full bg-black/50 border border-white/10 rounded-md text-white text-[13px] px-2 py-1.5"></div>
-          <div><label class="text-[11px] text-geist-400">高さ</label><input id="motion-h" type="number" value="1080" class="w-full bg-black/50 border border-white/10 rounded-md text-white text-[13px] px-2 py-1.5"></div>
-          <div><label class="text-[11px] text-geist-400">FPS</label><input id="motion-fps" type="number" value="24" class="w-full bg-black/50 border border-white/10 rounded-md text-white text-[13px] px-2 py-1.5"></div>
-        </div>
-        <button id="btn-start-motion" type="button" class="w-full py-3.5 rounded-xl bg-white text-black font-medium text-[14px]">モーションを開始</button>
-      </div>
-    </div>
-  </div>
-  <script>
-  (function () {
-    function $(id) { return document.getElementById(id); }
-    function setWs(ws) {
-      document.querySelectorAll('.start-workspace').forEach(function (b) {
-        b.classList.toggle('active', b.dataset.ws === ws);
-      });
-      $('start-draw-options').style.display = ws === 'draw' ? 'flex' : 'none';
-      $('start-motion-options').style.display = ws === 'motion' ? 'flex' : 'none';
-    }
-    document.querySelectorAll('.start-workspace').forEach(function (b) {
-      b.addEventListener('click', function () { setWs(b.dataset.ws || 'draw'); });
-    });
-    setWs('draw');
-    if (location.protocol === 'file:') {
-      var card = document.querySelector('.fixed > div');
-      if (card) {
-        var warn = document.createElement('div');
-        warn.style.cssText = 'border:1px solid #7f1d1d;background:#450a0a;color:#fca5a5;border-radius:10px;padding:10px 12px;font-size:12px;line-height:1.5';
-        warn.innerHTML = 'ローカルサーバーで開いてください。<br>このフォルダで <code>python -m http.server</code> を実行し、<br><b>http://localhost:8000/</b> を開いてください。';
-        card.insertBefore(warn, card.firstChild);
-      }
-    }
-    $('btn-start-create').onclick = function () { location.href = './draw.html'; };
-    $('btn-start-motion').onclick = function () {
-      location.href = './motion.html?w=' + ($('motion-w').value||1920) + '&h=' + ($('motion-h').value||1080) + '&fps=' + ($('motion-fps').value||24);
-    };
-  })();
-  </script>
-</body>
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/versepaint-logo.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <title>VersePaint</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
 </html>
