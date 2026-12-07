@@ -27,3 +27,7 @@ button {
   font-family: inherit;
   cursor: pointer;
 }
+
+input, button {
+  font: inherit;
+}
