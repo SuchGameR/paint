@@ -1,11 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { useAppStore } from '../stores/app'
 
-const emit = defineEmits<{
-  'start-draw': []
-  'start-motion': [settings: { width: number; height: number; fps: number }]
-}>()
-
+const app = useAppStore()
 const workspace = ref<'draw' | 'motion'>('draw')
 const motionW = ref(1920)
 const motionH = ref(1080)
@@ -13,9 +10,9 @@ const motionFps = ref(24)
 
 function start() {
   if (workspace.value === 'draw') {
-    emit('start-draw')
+    app.goDraw()
   } else {
-    emit('start-motion', {
+    app.goMotion({
       width: motionW.value || 1920,
       height: motionH.value || 1080,
       fps: motionFps.value || 24,
@@ -29,7 +26,7 @@ function start() {
     <div class="card">
       <div class="header">
         <h1>VersePaint</h1>
-        <p class="subtitle">作業環境を選んで開始</p>
+        <p class="subtitle">Vue 3 · TypeScript · WebGPU準備</p>
       </div>
 
       <div class="workspace-grid">
@@ -39,7 +36,7 @@ function start() {
           @click="workspace = 'draw'"
         >
           <div class="ws-title">イラスト</div>
-          <div class="ws-desc">新UI · フル機能 · 無限キャンバス</div>
+          <div class="ws-desc">レイヤー · ブラシ · 無限キャンバス</div>
         </button>
 
         <button
@@ -48,7 +45,7 @@ function start() {
           @click="workspace = 'motion'"
         >
           <div class="ws-title">モーション</div>
-          <div class="ws-desc">キーフレーム・セル・オニオン</div>
+          <div class="ws-desc">キーフレーム · セル · オニオン</div>
         </button>
       </div>
 
