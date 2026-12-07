@@ -1,41 +1,42 @@
 <script setup lang="ts">
-import { ref, reactive } from 'vue'
+import { onMounted, ref } from 'vue'
+import { useAppStore } from '../stores/app'
+import { useLayerStore } from '../stores/layers'
+import { useHistoryStore } from '../stores/history'
 import CanvasView from './CanvasView.vue'
 import LeftPanel from './LeftPanel.vue'
 import RightTools from './RightTools.vue'
 
-const emit = defineEmits<{ back: [] }>()
-
+const app = useAppStore()
+const layers = useLayerStore()
+const history = useHistoryStore()
 const canvasRef = ref<InstanceType<typeof CanvasView> | null>(null)
 
-const state = reactive({
-  tool: 'brush' as 'brush' | 'eraser' | 'hand' | 'select' | 'eyedropper',
-  color: '#ff6600',
-  brushSize: 12,
-  hardness: 0.85,
-  opacity: 1,
-  mode: 'raster' as 'vector' | 'raster',
-  zoom: 1,
+onMounted(() => {
+  layers.initDefault()
 })
 
-function setTool(t: typeof state.tool) {
-  state.tool = t
+function onKey(e: KeyboardEvent) {
+  const mod = e.metaKey || e.ctrlKey
+  if (mod && e.key === 'z' && !e.shiftKey) {
+    e.preventDefault()
+    canvasRef.value?.undo()
+  } else if (mod && (e.key === 'y' || (e.key === 'z' && e.shiftKey))) {
+    e.preventDefault()
+    canvasRef.value?.redo()
+  }
 }
 
-function onZoom(z: number) {
-  state.zoom = z
-}
-
-function resetView() {
-  canvasRef.value?.resetView()
-}
+onMounted(() => {
+  window.addEventListener('keydown', onKey)
+})
 </script>
 
 <template>
   <div class="workspace">
     <header class="topbar">
       <div class="left">
-        <button class="logo-btn" @click="emit('back')" title="スタートに戻る">
+        <button class="logo-btn" @click="app.goStart()" title="スタートに戻る">
           <span class="logo-mark">V</span>
           <span class="logo-text">VersePaint</span>
         </button>
@@ -43,51 +44,27 @@ function resetView() {
 
       <div class="center">
         <div class="mode-switch">
-          <button
-            :class="{ active: state.mode === 'vector' }"
-            @click="state.mode = 'vector'"
-          >ベクター</button>
-          <button
-            :class="{ active: state.mode === 'raster' }"
-            @click="state.mode = 'raster'"
-          >ラスター</button>
+          <button :class="{ active: app.mode === 'vector' }" @click="app.mode = 'vector'">ベクター</button>
+          <button :class="{ active: app.mode === 'raster' }" @click="app.mode = 'raster'">ラスター</button>
         </div>
       </div>
 
       <div class="right">
-        <button class="ghost-btn" @click="resetView" title="表示をリセット">
-          {{ Math.round(state.zoom * 100) }}%
+        <button class="ghost-btn" @click="canvasRef?.undo()" title="元に戻す (Ctrl+Z)">↩</button>
+        <button class="ghost-btn" @click="canvasRef?.redo()" title="やり直し (Ctrl+Y)">↪</button>
+        <button class="ghost-btn" @click="canvasRef?.resetView()" title="表示リセット">
+          {{ Math.round(app.zoom * 100) }}%
         </button>
-        <span class="hint">{{ state.tool }} · {{ state.brushSize }}px</span>
+        <span class="hint">{{ app.tool }} · {{ app.brushSize }}px</span>
       </div>
     </header>
 
     <div class="main">
-      <LeftPanel
-        :color="state.color"
-        :brush-size="state.brushSize"
-        :hardness="state.hardness"
-        @update:color="state.color = $event"
-        @update:brush-size="state.brushSize = $event"
-        @update:hardness="state.hardness = $event"
-      />
-
+      <LeftPanel />
       <div class="canvas-area">
-        <CanvasView
-          ref="canvasRef"
-          :tool="state.tool"
-          :color="state.color"
-          :brush-size="state.brushSize"
-          :hardness="state.hardness"
-          :opacity="state.opacity"
-          @update:zoom="onZoom"
-        />
+        <CanvasView ref="canvasRef" />
       </div>
-
-      <RightTools
-        :tool="state.tool"
-        @set-tool="setTool"
-      />
+      <RightTools />
     </div>
   </div>
 </template>
@@ -160,16 +137,16 @@ function resetView() {
 .right {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
 }
 .ghost-btn {
   background: #1a1a1a;
   border: 1px solid #333;
   color: #ccc;
-  font-size: 11px;
+  font-size: 12px;
   padding: 4px 10px;
   border-radius: 6px;
-  font-variant-numeric: tabular-nums;
+  min-width: 32px;
 }
 .ghost-btn:hover {
   background: #222;
@@ -178,6 +155,7 @@ function resetView() {
 .hint {
   font-size: 11px;
   color: #666;
+  margin-left: 4px;
 }
 .main {
   flex: 1;

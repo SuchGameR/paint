@@ -1,19 +1,17 @@
 <script setup lang="ts">
-defineProps<{
-  tool: string
-}>()
+import { useAppStore, type ToolId } from '../stores/app'
 
-const emit = defineEmits<{
-  'set-tool': [tool: 'brush' | 'eraser' | 'hand' | 'select' | 'eyedropper']
-}>()
+const app = useAppStore()
 
-const tools = [
+const tools: { id: ToolId; label: string; icon: string }[] = [
   { id: 'select', label: '選択', icon: '↖' },
+  { id: 'pen', label: 'ペン', icon: '🖊' },
   { id: 'brush', label: 'ブラシ', icon: '✎' },
   { id: 'eraser', label: '消しゴム', icon: '⌫' },
+  { id: 'fill', label: '塗りつぶし', icon: '🪣' },
   { id: 'eyedropper', label: 'スポイト', icon: '💉' },
   { id: 'hand', label: '手のひら', icon: '✋' },
-] as const
+]
 </script>
 
 <template>
@@ -22,9 +20,9 @@ const tools = [
       v-for="t in tools"
       :key="t.id"
       class="tool-btn"
-      :class="{ active: tool === t.id }"
+      :class="{ active: app.tool === t.id }"
       :title="t.label"
-      @click="emit('set-tool', t.id)"
+      @click="app.setTool(t.id)"
     >
       <span class="icon">{{ t.icon }}</span>
     </button>

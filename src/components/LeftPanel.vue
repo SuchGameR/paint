@@ -1,15 +1,9 @@
 <script setup lang="ts">
-defineProps<{
-  color: string
-  brushSize: number
-  hardness: number
-}>()
+import { useAppStore } from '../stores/app'
+import { useLayerStore } from '../stores/layers'
 
-const emit = defineEmits<{
-  'update:color': [value: string]
-  'update:brushSize': [value: number]
-  'update:hardness': [value: number]
-}>()
+const app = useAppStore()
+const layers = useLayerStore()
 
 const swatches = [
   '#171717', '#ffffff', '#ef4444', '#f59e0b',
@@ -20,27 +14,47 @@ const swatches = [
 
 <template>
   <aside class="left-panel">
-    <!-- Layers (placeholder) -->
+    <!-- Layers -->
     <section class="panel-section">
       <div class="section-header">
         <span>レイヤー</span>
-        <button class="icon-btn" title="追加">+</button>
+        <div class="header-actions">
+          <button class="icon-btn" title="追加" @click="layers.addLayer()">+</button>
+          <button
+            class="icon-btn"
+            title="削除"
+            :disabled="layers.layers.length <= 1"
+            @click="layers.activeId && layers.removeLayer(layers.activeId)"
+          >−</button>
+        </div>
       </div>
-      <div class="layer-item active">
-        <span class="layer-name">Layer 1</span>
-        <span class="layer-badge">0</span>
+      <div class="layer-list">
+        <div
+          v-for="l in [...layers.layers].reverse()"
+          :key="l.id"
+          class="layer-item"
+          :class="{ active: l.id === layers.activeId }"
+          @click="layers.setActive(l.id)"
+        >
+          <button
+            class="vis-btn"
+            :title="l.visible ? '非表示' : '表示'"
+            @click.stop="layers.toggleVisible(l.id)"
+          >{{ l.visible ? '◉' : '〇' }}</button>
+          <span class="layer-name">{{ l.name }}</span>
+        </div>
       </div>
     </section>
 
     <!-- Color -->
     <section class="panel-section">
       <div class="section-header">色</div>
-      <div class="color-preview" :style="{ background: color }"></div>
+      <div class="color-preview" :style="{ background: app.color }"></div>
       <input
         type="color"
-        :value="color"
+        :value="app.color"
         class="color-input"
-        @input="emit('update:color', ($event.target as HTMLInputElement).value)"
+        @input="app.color = ($event.target as HTMLInputElement).value"
       />
       <div class="swatches">
         <button
@@ -48,7 +62,7 @@ const swatches = [
           :key="s"
           class="swatch"
           :style="{ background: s }"
-          @click="emit('update:color', s)"
+          @click="app.color = s"
         />
       </div>
     </section>
@@ -58,26 +72,18 @@ const swatches = [
       <div class="section-header">ブラシ</div>
       <div class="slider-row">
         <label>サイズ</label>
-        <input
-          type="range"
-          min="1"
-          max="100"
-          :value="brushSize"
-          @input="emit('update:brushSize', Number(($event.target as HTMLInputElement).value))"
-        />
-        <span class="val">{{ brushSize }}</span>
+        <input type="range" min="1" max="150" v-model.number="app.brushSize" />
+        <span class="val">{{ app.brushSize }}</span>
       </div>
       <div class="slider-row">
         <label>硬さ</label>
-        <input
-          type="range"
-          min="0"
-          max="1"
-          step="0.01"
-          :value="hardness"
-          @input="emit('update:hardness', Number(($event.target as HTMLInputElement).value))"
-        />
-        <span class="val">{{ Math.round(hardness * 100) }}</span>
+        <input type="range" min="0" max="1" step="0.01" v-model.number="app.hardness" />
+        <span class="val">{{ Math.round(app.hardness * 100) }}</span>
+      </div>
+      <div class="slider-row">
+        <label>不透明</label>
+        <input type="range" min="0.05" max="1" step="0.01" v-model.number="app.opacity" />
+        <span class="val">{{ Math.round(app.opacity * 100) }}</span>
       </div>
     </section>
   </aside>
@@ -106,6 +112,10 @@ const swatches = [
   color: #a3a3a3;
   margin-bottom: 10px;
 }
+.header-actions {
+  display: flex;
+  gap: 4px;
+}
 .icon-btn {
   width: 22px;
   height: 22px;
@@ -118,22 +128,45 @@ const swatches = [
   align-items: center;
   justify-content: center;
 }
+.icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.layer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 200px;
+  overflow-y: auto;
+}
 .layer-item {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 8px 10px;
+  gap: 8px;
+  padding: 7px 8px;
   border-radius: 6px;
   background: #1a1a1a;
   font-size: 13px;
+  cursor: pointer;
+  border: 1px solid transparent;
 }
 .layer-item.active {
   background: #1f3d2f;
-  border: 1px solid #34d39944;
+  border-color: #34d39944;
 }
-.layer-badge {
+.vis-btn {
+  background: none;
+  border: none;
+  color: #888;
   font-size: 11px;
-  color: #666;
+  padding: 0;
+  width: 18px;
+}
+.layer-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .color-preview {
   width: 100%;
@@ -170,8 +203,9 @@ const swatches = [
   font-size: 12px;
 }
 .slider-row label {
-  width: 36px;
+  width: 40px;
   color: #999;
+  flex-shrink: 0;
 }
 .slider-row input[type="range"] {
   flex: 1;
