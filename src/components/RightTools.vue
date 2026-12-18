@@ -1,4 +1,5 @@
 <script setup lang="ts">
+<<<<<<< HEAD
 import type { ToolId } from '../art/types'
 
 defineProps<{
@@ -25,11 +26,26 @@ const groups: { id: ToolId; label: string; key: string }[][] = [
     { id: 'move', label: '移動', key: 'V' },
     { id: 'hand', label: '手のひら', key: 'H' },
   ],
+=======
+import { useAppStore, type ToolId } from '../stores/app'
+
+const app = useAppStore()
+
+const tools: { id: ToolId; label: string; icon: string }[] = [
+  { id: 'select', label: '選択', icon: '↖' },
+  { id: 'pen', label: 'ペン', icon: '🖊' },
+  { id: 'brush', label: 'ブラシ', icon: '✎' },
+  { id: 'eraser', label: '消しゴム', icon: '⌫' },
+  { id: 'fill', label: '塗りつぶし', icon: '🪣' },
+  { id: 'eyedropper', label: 'スポイト', icon: '💉' },
+  { id: 'hand', label: '手のひら', icon: '✋' },
+>>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
 ]
 </script>
 
 <template>
   <aside class="right-tools">
+<<<<<<< HEAD
     <template v-for="(group, gi) in groups" :key="gi">
       <div v-if="gi > 0" class="divider"></div>
       <button
@@ -82,6 +98,18 @@ const groups: { id: ToolId; label: string; key: string }[][] = [
         </svg>
       </button>
     </template>
+=======
+    <button
+      v-for="t in tools"
+      :key="t.id"
+      class="tool-btn"
+      :class="{ active: app.tool === t.id }"
+      :title="t.label"
+      @click="app.setTool(t.id)"
+    >
+      <span class="icon">{{ t.icon }}</span>
+    </button>
+>>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
   </aside>
 </template>
 

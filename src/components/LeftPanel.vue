@@ -1,4 +1,5 @@
 <script setup lang="ts">
+<<<<<<< HEAD
 import { computed } from 'vue'
 import type {
   BlendMode,
@@ -51,6 +52,13 @@ const emit = defineEmits<{
   'layer-opacity': [id: string, value: number]
   'layer-blend': [id: string, value: BlendMode]
 }>()
+=======
+import { useAppStore } from '../stores/app'
+import { useLayerStore } from '../stores/layers'
+
+const app = useAppStore()
+const layers = useLayerStore()
+>>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
 
 const swatches = [
   '#1e1e1e', '#ffffff', '#ef4444', '#f97316',
@@ -89,6 +97,7 @@ function onBlend(e: Event) {
 
 <template>
   <aside class="left-panel">
+<<<<<<< HEAD
     <div class="panel-scroll">
       <section class="panel-section layers-section">
         <div class="section-header">
@@ -319,6 +328,80 @@ function onBlend(e: Event) {
         </div>
       </section>
     </div>
+=======
+    <!-- Layers -->
+    <section class="panel-section">
+      <div class="section-header">
+        <span>レイヤー</span>
+        <div class="header-actions">
+          <button class="icon-btn" title="追加" @click="layers.addLayer()">+</button>
+          <button
+            class="icon-btn"
+            title="削除"
+            :disabled="layers.layers.length <= 1"
+            @click="layers.activeId && layers.removeLayer(layers.activeId)"
+          >−</button>
+        </div>
+      </div>
+      <div class="layer-list">
+        <div
+          v-for="l in [...layers.layers].reverse()"
+          :key="l.id"
+          class="layer-item"
+          :class="{ active: l.id === layers.activeId }"
+          @click="layers.setActive(l.id)"
+        >
+          <button
+            class="vis-btn"
+            :title="l.visible ? '非表示' : '表示'"
+            @click.stop="layers.toggleVisible(l.id)"
+          >{{ l.visible ? '◉' : '〇' }}</button>
+          <span class="layer-name">{{ l.name }}</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Color -->
+    <section class="panel-section">
+      <div class="section-header">色</div>
+      <div class="color-preview" :style="{ background: app.color }"></div>
+      <input
+        type="color"
+        :value="app.color"
+        class="color-input"
+        @input="app.color = ($event.target as HTMLInputElement).value"
+      />
+      <div class="swatches">
+        <button
+          v-for="s in swatches"
+          :key="s"
+          class="swatch"
+          :style="{ background: s }"
+          @click="app.color = s"
+        />
+      </div>
+    </section>
+
+    <!-- Brush -->
+    <section class="panel-section">
+      <div class="section-header">ブラシ</div>
+      <div class="slider-row">
+        <label>サイズ</label>
+        <input type="range" min="1" max="150" v-model.number="app.brushSize" />
+        <span class="val">{{ app.brushSize }}</span>
+      </div>
+      <div class="slider-row">
+        <label>硬さ</label>
+        <input type="range" min="0" max="1" step="0.01" v-model.number="app.hardness" />
+        <span class="val">{{ Math.round(app.hardness * 100) }}</span>
+      </div>
+      <div class="slider-row">
+        <label>不透明</label>
+        <input type="range" min="0.05" max="1" step="0.01" v-model.number="app.opacity" />
+        <span class="val">{{ Math.round(app.opacity * 100) }}</span>
+      </div>
+    </section>
+>>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
   </aside>
 </template>
 
@@ -359,6 +442,10 @@ function onBlend(e: Event) {
   font-weight: 600;
   letter-spacing: 0.04em;
   color: #8a8a8a;
+}
+.header-actions {
+  display: flex;
+  gap: 4px;
 }
 .header-actions {
   display: flex;
@@ -452,11 +539,27 @@ function onBlend(e: Event) {
   background: #2a2a2a;
   border-radius: 3px;
 }
+.icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.layer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 200px;
+  overflow-y: auto;
+}
 .layer-item {
   display: flex;
   align-items: center;
+<<<<<<< HEAD
   gap: 6px;
   padding: 5px 6px;
+=======
+  gap: 8px;
+  padding: 7px 8px;
+>>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
   border-radius: 6px;
   border: 1px solid transparent;
   cursor: pointer;
@@ -464,6 +567,7 @@ function onBlend(e: Event) {
 }
 .layer-item:hover {
   background: #1a1a1a;
+<<<<<<< HEAD
 }
 .layer-item.active {
   background: #242424;
@@ -480,6 +584,29 @@ function onBlend(e: Event) {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+=======
+  font-size: 13px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.layer-item.active {
+  background: #1f3d2f;
+  border-color: #34d39944;
+}
+.vis-btn {
+  background: none;
+  border: none;
+  color: #888;
+  font-size: 11px;
+  padding: 0;
+  width: 18px;
+}
+.layer-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+>>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
 }
 .eye-btn.off { color: #4b4b4b; }
 .eye-btn svg {
@@ -621,8 +748,13 @@ function onBlend(e: Event) {
 }
 .slider-row:last-child { margin-bottom: 0; }
 .slider-row label {
+<<<<<<< HEAD
   width: 62px;
   color: #8f8f8f;
+=======
+  width: 40px;
+  color: #999;
+>>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
   flex-shrink: 0;
 }
 .slider-row input[type='range'] {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+<<<<<<< HEAD
 import { computed, ref } from 'vue'
 import type { CanvasBackground, CanvasSettings, DocumentMode } from '../art/types'
 import logoUrl from '../assets/verse-paint-logo.svg'
@@ -8,6 +9,12 @@ const emit = defineEmits<{
   'start-motion': [settings: { width: number; height: number; fps: number }]
 }>()
 
+=======
+import { ref } from 'vue'
+import { useAppStore } from '../stores/app'
+
+const app = useAppStore()
+>>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
 const workspace = ref<'draw' | 'motion'>('draw')
 const mode = ref<DocumentMode>('finite')
 
@@ -39,14 +46,18 @@ function applyPreset(w: number, h: number) {
 
 function start() {
   if (workspace.value === 'draw') {
+<<<<<<< HEAD
     emit('start-draw', {
       mode: mode.value,
       width: mode.value === 'infinite' ? 4096 : drawW.value || 1920,
       height: mode.value === 'infinite' ? 4096 : drawH.value || 1080,
       background: mode.value === 'infinite' ? 'transparent' : drawBg.value,
     })
+=======
+    app.goDraw()
+>>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
   } else {
-    emit('start-motion', {
+    app.goMotion({
       width: motionW.value || 1920,
       height: motionH.value || 1080,
       fps: motionFps.value || 24,
@@ -59,11 +70,16 @@ function start() {
   <div class="start-screen">
     <div class="card">
       <div class="header">
+<<<<<<< HEAD
         <img :src="logoUrl" alt="" class="logo" />
         <div>
           <h1>VersePaint</h1>
           <p class="subtitle">描く環境を選んで開始</p>
         </div>
+=======
+        <h1>VersePaint</h1>
+        <p class="subtitle">Vue 3 · TypeScript · WebGPU準備</p>
+>>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
       </div>
 
       <div class="workspace-grid">
@@ -72,16 +88,26 @@ function start() {
           :class="{ active: workspace === 'draw' }"
           @click="workspace = 'draw'"
         >
+<<<<<<< HEAD
           <span class="ws-title">イラスト</span>
           <span class="ws-desc">レイヤー · ブラシ · 書き出し</span>
+=======
+          <div class="ws-title">イラスト</div>
+          <div class="ws-desc">レイヤー · ブラシ · 無限キャンバス</div>
+>>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
         </button>
         <button
           class="ws-card"
           :class="{ active: workspace === 'motion' }"
           @click="workspace = 'motion'"
         >
+<<<<<<< HEAD
           <span class="ws-title">モーション</span>
           <span class="ws-desc">キーフレーム · セル · オニオン</span>
+=======
+          <div class="ws-title">モーション</div>
+          <div class="ws-desc">キーフレーム · セル · オニオン</div>
+>>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
         </button>
       </div>
 
