@@ -1,66 +1,121 @@
 <script setup lang="ts">
+import type { ToolId } from '../art/types'
+
 defineProps<{
-  tool: string
+  tool: ToolId
 }>()
 
 const emit = defineEmits<{
-  'set-tool': [tool: 'brush' | 'eraser' | 'hand' | 'select' | 'eyedropper']
+  'set-tool': [tool: ToolId]
 }>()
 
-const tools = [
-  { id: 'select', label: '選択', icon: '↖' },
-  { id: 'brush', label: 'ブラシ', icon: '✎' },
-  { id: 'eraser', label: '消しゴム', icon: '⌫' },
-  { id: 'eyedropper', label: 'スポイト', icon: '💉' },
-  { id: 'hand', label: '手のひら', icon: '✋' },
-] as const
+const groups: { id: ToolId; label: string; key: string }[][] = [
+  [
+    { id: 'brush', label: 'ブラシ', key: 'B' },
+    { id: 'eraser', label: '消しゴム', key: 'E' },
+    { id: 'bucket', label: '塗りつぶし', key: 'G' },
+  ],
+  [
+    { id: 'eyedropper', label: 'スポイト', key: 'I' },
+    { id: 'move', label: '移動', key: 'V' },
+    { id: 'hand', label: '手のひら', key: 'H' },
+  ],
+]
 </script>
 
 <template>
   <aside class="right-tools">
-    <button
-      v-for="t in tools"
-      :key="t.id"
-      class="tool-btn"
-      :class="{ active: tool === t.id }"
-      :title="t.label"
-      @click="emit('set-tool', t.id)"
-    >
-      <span class="icon">{{ t.icon }}</span>
-    </button>
+    <template v-for="(group, gi) in groups" :key="gi">
+      <div v-if="gi > 0" class="divider"></div>
+      <button
+        v-for="t in group"
+        :key="t.id"
+        class="tool-btn"
+        :class="{ active: tool === t.id }"
+        :title="`${t.label} (${t.key})`"
+        @click="emit('set-tool', t.id)"
+      >
+        <svg v-if="t.id === 'brush'" viewBox="0 0 24 24">
+          <path d="M15.5 4.5 19.5 8.5 9.5 18.5 5 19l.5-4.5 10-10Z" />
+          <path d="M13.5 6.5l4 4" />
+        </svg>
+        <svg v-else-if="t.id === 'eraser'" viewBox="0 0 24 24">
+          <path d="M4.5 15.5 13 7a2 2 0 0 1 2.8 0l3.2 3.2a2 2 0 0 1 0 2.8l-6.2 6.2a2 2 0 0 1-2.8 0l-5.5-5.5a2 2 0 0 1 0-2.8Z" />
+          <path d="M9 19.5h10" />
+        </svg>
+        <svg v-else-if="t.id === 'bucket'" viewBox="0 0 24 24">
+          <path d="M6 10 12.5 3.5l7 7L13 17a2 2 0 0 1-2.8 0L6 12.8a2 2 0 0 1 0-2.8Z" />
+          <path d="M9 5.5 15.5 12" />
+          <path d="M20 15c.9 1.2 1.5 2.2 1.5 3a1.5 1.5 0 0 1-3 0c0-.8.6-1.8 1.5-3Z" fill="currentColor" stroke="none" />
+        </svg>
+        <svg v-else-if="t.id === 'eyedropper'" viewBox="0 0 24 24">
+          <path d="M14.5 5.5 18.5 9.5" />
+          <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3l-2 2-3-3 2-2Z" />
+          <path d="M14.5 6.5 8 13v3h3l6.5-6.5" />
+          <path d="M5 19.5 8 16" />
+        </svg>
+        <svg v-else-if="t.id === 'move'" viewBox="0 0 24 24">
+          <path d="M12 3v18M3 12h18" />
+          <path d="m9 6 3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3" />
+        </svg>
+        <svg v-else viewBox="0 0 24 24">
+          <path d="M8 12V5.5a1.5 1.5 0 0 1 3 0V11" />
+          <path d="M11 10V4.5a1.5 1.5 0 0 1 3 0V11" />
+          <path d="M14 10V6a1.5 1.5 0 0 1 3 0v6" />
+          <path d="M17 9a1.5 1.5 0 0 1 3 0v5.5a7 7 0 0 1-7 7h-.5a6 6 0 0 1-4.6-2.2L3.7 13.2a1.6 1.6 0 0 1 2.4-2.1L8 13" />
+        </svg>
+      </button>
+    </template>
   </aside>
 </template>
 
 <style scoped>
 .right-tools {
-  width: 48px;
-  background: #111;
-  border-left: 1px solid #1f1f1f;
+  width: 52px;
+  background: #101010;
+  border-left: 1px solid #232323;
   display: flex;
   flex-direction: column;
   align-items: center;
   padding: 8px 0;
-  gap: 4px;
+  gap: 5px;
   flex-shrink: 0;
 }
+.divider {
+  width: 26px;
+  height: 1px;
+  background: #262626;
+  margin: 4px 0;
+}
 .tool-btn {
-  width: 36px;
-  height: 36px;
-  border: none;
+  width: 38px;
+  height: 38px;
+  border: 1px solid transparent;
   background: transparent;
-  color: #888;
-  border-radius: 8px;
+  color: #9a9a9a;
+  border-radius: 9px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 16px;
+  padding: 0;
+  transition: background 0.12s, color 0.12s;
+}
+.tool-btn svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .tool-btn:hover {
-  background: #1a1a1a;
-  color: #ccc;
+  background: #1c1c1c;
+  color: #e5e5e5;
 }
 .tool-btn.active {
-  background: #1f3d2f;
-  color: #34d399;
+  background: #16281f;
+  border-color: #2f6b4f;
+  color: #4ade80;
 }
 </style>
