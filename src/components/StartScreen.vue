@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { CanvasBackground, CanvasSettings } from '../art/types'
+import type { CanvasBackground, CanvasSettings, DocumentMode } from '../art/types'
+import logoUrl from '../assets/verse-paint-logo.svg'
 
 const emit = defineEmits<{
   'start-draw': [settings: CanvasSettings]
@@ -8,6 +9,7 @@ const emit = defineEmits<{
 }>()
 
 const workspace = ref<'draw' | 'motion'>('draw')
+const mode = ref<DocumentMode>('finite')
 
 const drawW = ref(1920)
 const drawH = ref(1080)
@@ -38,9 +40,10 @@ function applyPreset(w: number, h: number) {
 function start() {
   if (workspace.value === 'draw') {
     emit('start-draw', {
-      width: drawW.value || 1920,
-      height: drawH.value || 1080,
-      background: drawBg.value,
+      mode: mode.value,
+      width: mode.value === 'infinite' ? 4096 : drawW.value || 1920,
+      height: mode.value === 'infinite' ? 4096 : drawH.value || 1080,
+      background: mode.value === 'infinite' ? 'transparent' : drawBg.value,
     })
   } else {
     emit('start-motion', {
@@ -56,11 +59,11 @@ function start() {
   <div class="start-screen">
     <div class="card">
       <div class="header">
-        <div class="wordmark">
-          <span class="mark">V</span>
+        <img :src="logoUrl" alt="" class="logo" />
+        <div>
           <h1>VersePaint</h1>
+          <p class="subtitle">描く環境を選んで開始</p>
         </div>
-        <p class="subtitle">描く環境を選んで開始</p>
       </div>
 
       <div class="workspace-grid">
@@ -69,71 +72,78 @@ function start() {
           :class="{ active: workspace === 'draw' }"
           @click="workspace = 'draw'"
         >
-          <span class="ws-icon">
-            <svg viewBox="0 0 24 24">
-              <path d="M15.5 4.5 19.5 8.5 9.5 18.5 5 19l.5-4.5 10-10Z" />
-              <path d="M13.5 6.5l4 4" />
-            </svg>
-          </span>
           <span class="ws-title">イラスト</span>
           <span class="ws-desc">レイヤー · ブラシ · 書き出し</span>
         </button>
-
         <button
           class="ws-card"
           :class="{ active: workspace === 'motion' }"
           @click="workspace = 'motion'"
         >
-          <span class="ws-icon">
-            <svg viewBox="0 0 24 24">
-              <path d="M4 5.5h16v13H4z" />
-              <path d="m10 9 5 3-5 3V9Z" />
-            </svg>
-          </span>
           <span class="ws-title">モーション</span>
           <span class="ws-desc">キーフレーム · セル · オニオン</span>
         </button>
       </div>
 
       <div v-if="workspace === 'draw'" class="actions">
-        <div class="field-label">キャンバスサイズ</div>
-        <div class="preset-grid">
+        <div class="field-label">キャンバス</div>
+        <div class="mode-row">
           <button
-            v-for="preset in presets"
-            :key="preset.label"
-            class="preset-btn"
-            :class="{ active: activePreset?.label === preset.label }"
-            @click="applyPreset(preset.w, preset.h)"
+            class="mode-btn"
+            :class="{ active: mode === 'finite' }"
+            @click="mode = 'finite'"
           >
-            <span class="preset-name">{{ preset.label }}</span>
-            <span class="preset-size">{{ preset.w }}×{{ preset.h }}</span>
+            <span class="mode-name">通常キャンバス</span>
+            <span class="mode-desc">サイズを指定して作成</span>
+          </button>
+          <button
+            class="mode-btn"
+            :class="{ active: mode === 'infinite' }"
+            @click="mode = 'infinite'"
+          >
+            <span class="mode-name">無限キャンバス</span>
+            <span class="mode-desc">広い面に自由に描く</span>
           </button>
         </div>
 
-        <div class="size-row">
-          <div class="input-group">
-            <label>幅</label>
-            <input v-model.number="drawW" type="number" min="16" max="8192" />
+        <template v-if="mode === 'finite'">
+          <div class="field-label">サイズ</div>
+          <div class="preset-grid">
+            <button
+              v-for="preset in presets"
+              :key="preset.label"
+              class="preset-btn"
+              :class="{ active: activePreset?.label === preset.label }"
+              @click="applyPreset(preset.w, preset.h)"
+            >
+              <span class="preset-name">{{ preset.label }}</span>
+              <span class="preset-size">{{ preset.w }}×{{ preset.h }}</span>
+            </button>
           </div>
-          <span class="times">×</span>
-          <div class="input-group">
-            <label>高さ</label>
-            <input v-model.number="drawH" type="number" min="16" max="8192" />
-          </div>
-          <div class="input-group">
-            <label>背景</label>
-            <div class="segmented">
-              <button
-                :class="{ active: drawBg === 'white' }"
-                @click="drawBg = 'white'"
-              >白</button>
-              <button
-                :class="{ active: drawBg === 'transparent' }"
-                @click="drawBg = 'transparent'"
-              >透明</button>
+
+          <div class="size-row">
+            <div class="input-group">
+              <label>幅</label>
+              <input v-model.number="drawW" type="number" min="16" max="8192" />
+            </div>
+            <span class="times">×</span>
+            <div class="input-group">
+              <label>高さ</label>
+              <input v-model.number="drawH" type="number" min="16" max="8192" />
+            </div>
+            <div class="input-group">
+              <label>背景</label>
+              <div class="segmented">
+                <button :class="{ active: drawBg === 'white' }" @click="drawBg = 'white'">白</button>
+                <button :class="{ active: drawBg === 'transparent' }" @click="drawBg = 'transparent'">透明</button>
+              </div>
             </div>
           </div>
-        </div>
+        </template>
+
+        <p v-else class="infinite-note">
+          用紙のない広いキャンバスです。ホイールでズーム、Space ドラッグ / 中ボタン / 手のひらツールで自由に移動できます。
+        </p>
 
         <button class="primary-btn" @click="start">イラストを開始</button>
       </div>
@@ -166,96 +176,62 @@ function start() {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(1200px 600px at 50% -10%, #14231c 0%, #0a0a0a 55%);
+  background: #0e0e0e;
   padding: 16px;
   overflow-y: auto;
 }
 .card {
   width: min(520px, 96vw);
-  background: #111;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 18px;
-  padding: 24px;
+  background: #151515;
+  border: 1px solid #2a2a2a;
+  border-radius: 8px;
+  padding: 22px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+  gap: 16px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
 }
-.header { text-align: center; }
-.wordmark {
+.header {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 10px;
+  gap: 12px;
 }
-.mark {
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-  background: #34d399;
-  color: #06130d;
-  font-weight: 700;
-  font-size: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.logo {
+  width: 40px;
+  height: 40px;
 }
 .header h1 {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 600;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
 }
 .subtitle {
-  font-size: 12px;
+  font-size: 11.5px;
   color: #8b8b8b;
-  margin-top: 6px;
+  margin-top: 2px;
 }
 .workspace-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: 8px;
 }
 .ws-card {
-  background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 12px;
-  padding: 14px;
+  background: #181818;
+  border: 1px solid #2c2c2c;
+  border-radius: 6px;
+  padding: 12px;
   text-align: left;
   color: inherit;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  transition: border-color 0.15s, background 0.15s;
+  gap: 3px;
 }
-.ws-card:hover { border-color: rgba(255, 255, 255, 0.32); }
+.ws-card:hover {
+  border-color: #454545;
+}
 .ws-card.active {
-  border-color: #34d399;
-  background: rgba(52, 211, 153, 0.07);
-}
-.ws-icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  background: #1a1a1a;
-  border: 1px solid #2c2c2c;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 6px;
-}
-.ws-card.active .ws-icon {
-  background: #16281f;
-  border-color: #2f6b4f;
-  color: #4ade80;
-}
-.ws-icon svg {
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  border-color: #c9c9c9;
+  background: #1d1d1d;
 }
 .ws-title {
   font-size: 13px;
@@ -263,43 +239,87 @@ function start() {
 }
 .ws-desc {
   font-size: 10.5px;
-  color: #777;
+  color: #7a7a7a;
 }
 .actions {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
 }
 .field-label {
   font-size: 11px;
   color: #8a8a8a;
 }
+.mode-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.mode-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  padding: 10px 11px;
+  border-radius: 6px;
+  border: 1px solid #2c2c2c;
+  background: #181818;
+  color: #d6d6d6;
+}
+.mode-btn:hover {
+  border-color: #454545;
+}
+.mode-btn.active {
+  border-color: #34d399;
+  background: #18211d;
+}
+.mode-name {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.mode-desc {
+  font-size: 10px;
+  color: #7d7d7d;
+}
+.infinite-note {
+  font-size: 11px;
+  color: #8a8a8a;
+  line-height: 1.6;
+  background: #111;
+  border: 1px solid #242424;
+  border-radius: 5px;
+  padding: 9px 10px;
+}
 .preset-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
+  gap: 5px;
 }
 .preset-btn {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  padding: 7px 8px;
-  border-radius: 7px;
+  padding: 6px 8px;
+  border-radius: 4px;
   border: 1px solid #2a2a2a;
-  background: #161616;
-  color: #ccc;
+  background: #181818;
+  color: #c9c9c9;
   text-align: left;
 }
-.preset-btn:hover { border-color: #3c3c3c; }
-.preset-btn.active {
-  border-color: #34d399;
-  background: rgba(52, 211, 153, 0.08);
-  color: #eafff6;
+.preset-btn:hover {
+  border-color: #444;
 }
-.preset-name { font-size: 11px; }
+.preset-btn.active {
+  border-color: #c9c9c9;
+  background: #222;
+  color: #fff;
+}
+.preset-name {
+  font-size: 11px;
+}
 .preset-size {
   font-size: 9.5px;
-  color: #6f6f6f;
+  color: #707070;
   font-variant-numeric: tabular-nums;
 }
 .size-row {
@@ -320,29 +340,29 @@ function start() {
 }
 .input-group input {
   width: 100%;
-  background: #0c0c0c;
+  background: #0e0e0e;
   border: 1px solid #2a2a2a;
-  border-radius: 6px;
+  border-radius: 4px;
   color: #fff;
   font-size: 12px;
-  padding: 6px 8px;
+  padding: 5px 7px;
   outline: none;
 }
 .input-group input:focus {
-  border-color: #34d399;
+  border-color: #666;
 }
 .times {
   color: #555;
-  padding-bottom: 8px;
+  padding-bottom: 7px;
   font-size: 12px;
 }
 .segmented {
   display: flex;
-  background: #0c0c0c;
+  background: #0e0e0e;
   border: 1px solid #2a2a2a;
-  border-radius: 6px;
+  border-radius: 4px;
   padding: 2px;
-  gap: 2px;
+  gap: 1px;
 }
 .segmented button {
   flex: 1;
@@ -350,25 +370,25 @@ function start() {
   background: transparent;
   color: #888;
   font-size: 11px;
-  border-radius: 4px;
-  padding: 4px 6px;
+  border-radius: 3px;
+  padding: 3px 6px;
 }
 .segmented button.active {
-  background: #232323;
+  background: #2a2a2a;
   color: #fff;
 }
 .primary-btn {
   width: 100%;
-  padding: 13px;
+  padding: 11px;
   border: none;
-  border-radius: 10px;
-  background: #34d399;
-  color: #06130d;
+  border-radius: 5px;
+  background: #e8e8e8;
+  color: #111;
   font-size: 13px;
   font-weight: 600;
   margin-top: 2px;
 }
 .primary-btn:hover {
-  background: #4ade80;
+  background: #fff;
 }
 </style>

@@ -256,9 +256,9 @@ function onBlend(e: Event) {
 
 <style scoped>
 .left-panel {
-  width: 264px;
-  background: #101010;
-  border-right: 1px solid #232323;
+  width: 256px;
+  background: #141414;
+  border-right: 1px solid #262626;
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
@@ -363,7 +363,7 @@ function onBlend(e: Event) {
 }
 .prop-row input[type='range'] {
   flex: 1;
-  accent-color: #34d399;
+  accent-color: #5b9a7e;
   min-width: 0;
 }
 .prop-row .val {
@@ -398,8 +398,8 @@ function onBlend(e: Event) {
   background: #1a1a1a;
 }
 .layer-item.active {
-  background: #16281f;
-  border-color: #2f6b4f;
+  background: #242424;
+  border-color: #3d3d3d;
 }
 .eye-btn {
   width: 18px;
@@ -510,7 +510,7 @@ function onBlend(e: Event) {
   padding: 0;
 }
 .swatch.selected {
-  outline: 2px solid #34d399;
+  outline: 2px solid #5b9a7e;
   outline-offset: 1px;
 }
 .slider-row {
@@ -528,7 +528,7 @@ function onBlend(e: Event) {
 }
 .slider-row input[type='range'] {
   flex: 1;
-  accent-color: #34d399;
+  accent-color: #5b9a7e;
   min-width: 0;
 }
 .slider-row .val {

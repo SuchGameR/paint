@@ -8,6 +8,7 @@ type Workspace = 'start' | 'draw' | 'motion'
 
 const workspace = ref<Workspace>('start')
 const canvasSettings = ref<CanvasSettings>({
+  mode: 'finite',
   width: 1920,
   height: 1080,
   background: 'white',

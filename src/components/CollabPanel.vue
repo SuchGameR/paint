@@ -128,7 +128,7 @@ watch(
 <style scoped>
 .collab-panel {
   position: absolute;
-  top: 8px;
+  top: 52px;
   right: 58px;
   width: 296px;
   background: #161616;

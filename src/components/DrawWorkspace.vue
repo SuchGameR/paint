@@ -3,8 +3,19 @@ import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import CanvasView from './CanvasView.vue'
 import LeftPanel from './LeftPanel.vue'
 import RightTools from './RightTools.vue'
+import AppMenu from './AppMenu.vue'
+import CollabPanel from './CollabPanel.vue'
 import { PaintDocument } from '../art/document'
-import type { BlendMode, CanvasSettings, Point, ToolId } from '../art/types'
+import { CollabSession, type ChatMessage, type CollabPeer } from '../art/collab'
+import type {
+  BlendMode,
+  CanvasSettings,
+  LayerPatch,
+  Point,
+  RemoteCursor,
+  RemoteStroke,
+  ToolId,
+} from '../art/types'
 
 const props = defineProps<{
   settings: CanvasSettings
@@ -27,7 +38,18 @@ const stabilizer = ref(0.4)
 const zoom = ref(1)
 const pointer = ref<Point | null>(null)
 
+const layersVisible = ref(true)
+const helpOpen = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
+
+const collab = new CollabSession()
+const collabOpen = ref(false)
+const collabConnected = ref(false)
+const collabPeers = ref<CollabPeer[]>([])
+const collabMessages = ref<ChatMessage[]>([])
+const remoteCursors = ref<RemoteCursor[]>([])
+const cursorTimers = new Map<string, number>()
+let snapshotTimer = 0
 
 const toolLabel = computed(() => {
   const labels: Record<ToolId, string> = {
@@ -71,13 +93,20 @@ const redoLabel = computed(() => {
   return doc.value.history.redoLabel
 })
 
-const docSize = computed(() => `${doc.value.width} × ${doc.value.height}`)
+const docLabel = computed(() => {
+  void version.value
+  return doc.value.mode === 'infinite'
+    ? '無限キャンバス'
+    : `${doc.value.width} × ${doc.value.height}`
+})
 
 const pointerLabel = computed(() =>
   pointer.value
     ? `${Math.round(pointer.value.x)}, ${Math.round(pointer.value.y)}`
     : '—'
 )
+
+const collabCount = computed(() => collabPeers.value.length + (collabConnected.value ? 1 : 0))
 
 function refresh() {
   version.value += 1
@@ -88,6 +117,24 @@ function onCanvasChanged() {
   version.value += 1
 }
 
+function broadcastSnapshotNow() {
+  if (!collab.active) return
+  if (snapshotTimer) {
+    window.clearTimeout(snapshotTimer)
+    snapshotTimer = 0
+  }
+  collab.broadcastSnapshot()
+}
+
+function broadcastSnapshotSoon(delay = 350) {
+  if (!collab.active) return
+  if (snapshotTimer) window.clearTimeout(snapshotTimer)
+  snapshotTimer = window.setTimeout(() => {
+    snapshotTimer = 0
+    collab.broadcastSnapshot()
+  }, delay)
+}
+
 function setTool(next: ToolId) {
   tool.value = next
 }
@@ -96,10 +143,30 @@ function onPickedColor(value: string) {
   color.value = value
 }
 
+function onCursorPos(pos: Point | null) {
+  pointer.value = pos
+  if (pos && collab.active) {
+    collab.sendCursor(pos.x, pos.y)
+  }
+}
+
+function onStrokeSegment(segment: RemoteStroke) {
+  if (collab.active) collab.sendStroke(segment)
+}
+
+function onLayerPatch(patch: LayerPatch) {
+  if (collab.active) collab.sendPatch(patch)
+}
+
+function onLayerOffset(index: number, x: number, y: number) {
+  if (collab.active) collab.sendLayerOffset(index, x, y)
+}
+
 function undo() {
   if (doc.value.history.undo()) {
     doc.value.markDirty()
     refresh()
+    broadcastSnapshotNow()
   }
 }
 
@@ -107,29 +174,41 @@ function redo() {
   if (doc.value.history.redo()) {
     doc.value.markDirty()
     refresh()
+    broadcastSnapshotNow()
   }
 }
 
 function addLayer() {
   doc.value.addLayer()
   refresh()
+  broadcastSnapshotNow()
 }
 
 function duplicateLayer() {
   doc.value.duplicateLayer()
   refresh()
+  broadcastSnapshotNow()
 }
 
 function removeLayer() {
-  if (doc.value.deleteLayer()) refresh()
+  if (doc.value.deleteLayer()) {
+    refresh()
+    broadcastSnapshotNow()
+  }
 }
 
 function mergeLayer() {
-  if (doc.value.mergeDown()) refresh()
+  if (doc.value.mergeDown()) {
+    refresh()
+    broadcastSnapshotNow()
+  }
 }
 
 function reorderLayer(id: string, direction: 'up' | 'down') {
-  if (doc.value.reorderLayer(id, direction === 'up' ? 1 : -1)) refresh()
+  if (doc.value.reorderLayer(id, direction === 'up' ? 1 : -1)) {
+    refresh()
+    broadcastSnapshotNow()
+  }
 }
 
 function selectLayer(id: string) {
@@ -140,21 +219,31 @@ function selectLayer(id: string) {
 function toggleVisible(id: string, visible: boolean) {
   doc.value.setLayerVisible(id, visible)
   refresh()
+  broadcastSnapshotSoon(150)
 }
 
 function renameLayer(id: string, name: string) {
   doc.value.renameLayer(id, name)
   refresh()
+  broadcastSnapshotSoon(150)
 }
 
 function setLayerOpacity(id: string, value: number) {
   doc.value.setLayerOpacity(id, value)
   refresh()
+  broadcastSnapshotSoon(450)
 }
 
 function setLayerBlend(id: string, value: BlendMode) {
   doc.value.setLayerBlend(id, value)
   refresh()
+  broadcastSnapshotSoon(150)
+}
+
+function clearActiveLayer() {
+  doc.value.clearLayer()
+  refresh()
+  broadcastSnapshotNow()
 }
 
 function setZoom(value: number) {
@@ -171,6 +260,22 @@ function zoomIn() {
 
 function zoomOut() {
   canvasRef.value?.zoomBy(0.8)
+}
+
+function zoomReset() {
+  if (zoom.value > 0) canvasRef.value?.zoomBy(1 / zoom.value)
+}
+
+function nudgeLayer(dx: number, dy: number) {
+  const layer = doc.value.activeLayer
+  if (!layer) return
+  const fromX = layer.offsetX
+  const fromY = layer.offsetY
+  doc.value.setLayerOffset(layer.id, fromX + dx, fromY + dy)
+  doc.value.commitOffset(layer, fromX, fromY, layer.offsetX, layer.offsetY)
+  const index = doc.value.layers.indexOf(layer)
+  if (collab.active) collab.sendLayerOffset(index, layer.offsetX, layer.offsetY)
+  refresh()
 }
 
 function download(blob: Blob, filename: string) {
@@ -213,8 +318,155 @@ async function onFileChange(e: Event) {
     doc.value = next
     version.value += 1
     canvasRef.value?.fitView()
+    broadcastSnapshotNow()
   } catch {
     window.alert('プロジェクトを読み込めませんでした')
+  }
+}
+
+function connectCollab(room: string, name: string) {
+  collabMessages.value = []
+  remoteCursors.value = []
+  try {
+    collab.connect(room, name, {
+      getSnapshot: () => doc.value.serialize(),
+      onPeers: (peers) => {
+        collabPeers.value = peers
+      },
+      onChat: (message) => {
+        collabMessages.value = [...collabMessages.value.slice(-199), message]
+      },
+      onStroke: (stroke) => {
+        canvasRef.value?.applyRemoteStroke(stroke)
+      },
+      onPatch: (patch) => {
+        void doc.value.applyPatch(patch).then(() => {
+          version.value += 1
+          canvasRef.value?.requestRender()
+        })
+      },
+      onLayerOffset: (index, x, y) => {
+        canvasRef.value?.applyRemoteOffset(index, x, y)
+      },
+      onSnapshot: (json) => {
+        void applyRemoteSnapshot(json)
+      },
+      onCursor: (cursor) => {
+        updateRemoteCursor(cursor)
+      },
+      onPeerLeft: (id) => {
+        removeRemoteCursor(id)
+      },
+      onStatus: (connected) => {
+        collabConnected.value = connected
+        if (!connected) {
+          collabPeers.value = []
+          remoteCursors.value = []
+          for (const timer of cursorTimers.values()) window.clearTimeout(timer)
+          cursorTimers.clear()
+        }
+      },
+    })
+  } catch (err) {
+    window.alert(err instanceof Error ? err.message : '接続に失敗しました')
+  }
+}
+
+async function applyRemoteSnapshot(json: string) {
+  try {
+    const next = await PaintDocument.fromJSON(json)
+    doc.value = next
+    version.value += 1
+    canvasRef.value?.requestRender()
+  } catch {
+    // ignore malformed snapshot
+  }
+}
+
+function updateRemoteCursor(cursor: RemoteCursor) {
+  const list = remoteCursors.value.slice()
+  const index = list.findIndex((item) => item.id === cursor.id)
+  if (index >= 0) list[index] = cursor
+  else list.push(cursor)
+  remoteCursors.value = list
+  const existing = cursorTimers.get(cursor.id)
+  if (existing) window.clearTimeout(existing)
+  cursorTimers.set(
+    cursor.id,
+    window.setTimeout(() => removeRemoteCursor(cursor.id), 5000)
+  )
+}
+
+function removeRemoteCursor(id: string) {
+  remoteCursors.value = remoteCursors.value.filter((item) => item.id !== id)
+  const timer = cursorTimers.get(id)
+  if (timer) {
+    window.clearTimeout(timer)
+    cursorTimers.delete(id)
+  }
+}
+
+function disconnectCollab() {
+  collab.leave()
+}
+
+function sendChat(text: string) {
+  const message = collab.sendChat(text)
+  if (message) {
+    collabMessages.value = [...collabMessages.value.slice(-199), message]
+  }
+}
+
+function onMenuCommand(id: string) {
+  switch (id) {
+    case 'new':
+    case 'exit':
+      emit('back')
+      break
+    case 'open':
+      openProject()
+      break
+    case 'save':
+      saveProject()
+      break
+    case 'export':
+      void exportPNG()
+      break
+    case 'undo':
+      undo()
+      break
+    case 'redo':
+      redo()
+      break
+    case 'duplicate-layer':
+      duplicateLayer()
+      break
+    case 'zoom-in':
+      zoomIn()
+      break
+    case 'zoom-out':
+      zoomOut()
+      break
+    case 'zoom-fit':
+      fitView()
+      break
+    case 'zoom-100':
+      zoomReset()
+      break
+    case 'toggle-layers':
+      layersVisible.value = !layersVisible.value
+      break
+    case 'collab':
+      collabOpen.value = !collabOpen.value
+      if (!collabOpen.value && !collabConnected.value) {
+        // panel stays ready for the next open
+      }
+      break
+    case 'help':
+      helpOpen.value = !helpOpen.value
+      break
+    default:
+      break
   }
 }
 
@@ -236,6 +488,24 @@ function changeBrushSize(factor: number) {
 
 function onKeyDown(e: KeyboardEvent) {
   if (isTypingTarget(e.target)) return
+
+  if (e.key === 'Escape') {
+    if (helpOpen.value) helpOpen.value = false
+    return
+  }
+
+  if (!e.ctrlKey && !e.metaKey && (e.key === '?' || (e.shiftKey && e.key === '/'))) {
+    e.preventDefault()
+    helpOpen.value = !helpOpen.value
+    return
+  }
+
+  if (e.altKey && (e.code === 'Digit0' || e.key === '0')) {
+    e.preventDefault()
+    fitView()
+    return
+  }
+
   const ctrl = e.ctrlKey || e.metaKey
 
   if (ctrl) {
@@ -279,14 +549,27 @@ function onKeyDown(e: KeyboardEvent) {
     return
   }
 
+  if (e.key.startsWith('Arrow')) {
+    const step = e.shiftKey ? 10 : 1
+    const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
+    const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
+    if (dx !== 0 || dy !== 0) {
+      e.preventDefault()
+      nudgeLayer(dx, dy)
+      return
+    }
+  }
+
   switch (e.key.toLowerCase()) {
     case 'b':
+    case 'p':
       setTool('brush')
       break
     case 'e':
       setTool('eraser')
       break
     case 'g':
+    case 'f':
       setTool('bucket')
       break
     case 'i':
@@ -308,7 +591,18 @@ function onKeyDown(e: KeyboardEvent) {
       fitView()
       break
     case '1':
-      canvasRef.value?.zoomBy(1 / zoom.value)
+      zoomReset()
+      break
+    case '+':
+    case '=':
+      zoomIn()
+      break
+    case '-':
+    case '_':
+      zoomOut()
+      break
+    case 'x':
+      clearActiveLayer()
       break
     default:
       return
@@ -322,25 +616,32 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeyDown)
+  collab.leave()
+  if (snapshotTimer) window.clearTimeout(snapshotTimer)
+  for (const timer of cursorTimers.values()) window.clearTimeout(timer)
+  cursorTimers.clear()
 })
 </script>
 
 <template>
   <div class="workspace">
-    <header class="topbar">
-      <div class="left">
-        <button class="logo-btn" @click="emit('back')" title="スタートに戻る">
-          <span class="logo-mark">V</span>
-          <span class="logo-text">VersePaint</span>
-        </button>
-
-        <div class="divider"></div>
+    <header class="menubar">
+      <div class="menubar-left">
+        <AppMenu
+          :can-undo="canUndo"
+          :can-redo="canRedo"
+          :undo-label="undoLabel"
+          :redo-label="redoLabel"
+          :collab-active="collabConnected"
+          :layers-visible="layersVisible"
+          @command="onMenuCommand"
+        />
 
         <div class="history-group">
           <button
-            class="icon-btn"
+            class="tb-btn"
             :disabled="!canUndo"
-            :title="canUndo ? `元に戻す: ${undoLabel} (Ctrl+Z)` : '元に戻す'"
+            :title="canUndo ? `元に戻す: ${undoLabel} (Ctrl+Z)` : '元に戻す (Ctrl+Z)'"
             @click="undo"
           >
             <svg viewBox="0 0 20 20">
@@ -349,9 +650,9 @@ onUnmounted(() => {
             </svg>
           </button>
           <button
-            class="icon-btn"
+            class="tb-btn"
             :disabled="!canRedo"
-            :title="canRedo ? `やり直す: ${redoLabel} (Ctrl+Shift+Z)` : 'やり直す'"
+            :title="canRedo ? `やり直す: ${redoLabel} (Ctrl+Shift+Z)` : 'やり直す (Ctrl+Shift+Z)'"
             @click="redo"
           >
             <svg viewBox="0 0 20 20">
@@ -361,37 +662,34 @@ onUnmounted(() => {
           </button>
         </div>
 
-        <span class="doc-info">{{ docSize }}</span>
+        <span class="doc-info">{{ docLabel }}</span>
       </div>
 
-      <div class="center">
-        <span class="mode-pill">ラスター</span>
+      <div class="menubar-center">
         <span class="tool-pill">{{ toolLabel }}</span>
       </div>
 
-      <div class="right">
-        <button class="ghost-btn" title="プロジェクトを開く (Ctrl+O)" @click="openProject">
-          開く
-        </button>
-        <button class="ghost-btn" title="プロジェクトを保存 (Ctrl+S)" @click="saveProject">
-          保存
-        </button>
-        <button class="ghost-btn accent" title="PNG 書き出し (Ctrl+Shift+E)" @click="exportPNG">
-          書き出し
-        </button>
-        <div class="divider"></div>
+      <div class="menubar-right">
+        <span v-if="collabConnected" class="collab-indicator">
+          <span class="live-dot"></span>絵チャ {{ collabCount }}
+        </span>
+        <button class="tb-text" title="プロジェクトを開く (Ctrl+O)" @click="openProject">開く</button>
+        <button class="tb-text" title="プロジェクトを保存 (Ctrl+S)" @click="saveProject">保存</button>
+        <button class="tb-text" title="PNG 書き出し (Ctrl+Shift+E)" @click="exportPNG">書き出し</button>
+        <span class="tb-sep"></span>
         <div class="zoom-control">
-          <button class="icon-btn small" title="縮小" @click="zoomOut">−</button>
-          <button class="zoom-value" title="表示をフィット (0)" @click="fitView">
+          <button class="tb-btn small" title="縮小 (-)" @click="zoomOut">−</button>
+          <button class="zoom-value" title="全体表示 (0)" @click="fitView">
             {{ Math.round(zoom * 100) }}%
           </button>
-          <button class="icon-btn small" title="拡大" @click="zoomIn">＋</button>
+          <button class="tb-btn small" title="拡大 (+)" @click="zoomIn">＋</button>
         </div>
       </div>
     </header>
 
     <div class="main">
       <LeftPanel
+        v-if="layersVisible"
         v-model:color="color"
         v-model:brush-size="brushSize"
         v-model:hardness="hardness"
@@ -425,9 +723,13 @@ onUnmounted(() => {
           :flow="flow"
           :spacing="spacing"
           :stabilizer="stabilizer"
+          :remote-cursors="remoteCursors"
           @update:zoom="setZoom"
-          @cursor-pos="pointer = $event"
+          @cursor-pos="onCursorPos"
           @picked-color="onPickedColor"
+          @stroke-segment="onStrokeSegment"
+          @layer-patch="onLayerPatch"
+          @layer-offset="onLayerOffset"
           @changed="onCanvasChanged"
         />
       </div>
@@ -441,9 +743,74 @@ onUnmounted(() => {
       <span>{{ color }}</span>
       <span class="sep">|</span>
       <span>カーソル {{ pointerLabel }}</span>
+      <span class="sep">|</span>
+      <span>{{ layers.length }} レイヤー</span>
       <span class="grow"></span>
-      <span class="shortcut">B ブラシ · E 消しゴム · G 塗り · Space 移動 · [ ] サイズ</span>
+      <span class="shortcut">
+        B ブラシ · E 消しゴム · G 塗り · Space 移動 · [ ] サイズ · ? ヘルプ
+      </span>
     </footer>
+
+    <CollabPanel
+      :open="collabOpen"
+      :connected="collabConnected"
+      :room="collab.roomName"
+      :self-name="collab.selfName"
+      :self-color="collab.selfColor"
+      :peers="collabPeers"
+      :messages="collabMessages"
+      @close="collabOpen = false"
+      @connect="connectCollab"
+      @disconnect="disconnectCollab"
+      @chat="sendChat"
+    />
+
+    <div v-if="helpOpen" class="modal-backdrop" @click.self="helpOpen = false">
+      <div class="modal">
+        <div class="modal-header">
+          <span>ショートカット一覧</span>
+          <button class="modal-close" @click="helpOpen = false">×</button>
+        </div>
+        <div class="shortcut-grid">
+          <div>
+            <h3>ツール</h3>
+            <dl>
+              <dt><kbd>B</kbd> / <kbd>P</kbd></dt><dd>ブラシ</dd>
+              <dt><kbd>E</kbd></dt><dd>消しゴム</dd>
+              <dt><kbd>G</kbd> / <kbd>F</kbd></dt><dd>塗りつぶし</dd>
+              <dt><kbd>I</kbd></dt><dd>スポイト</dd>
+              <dt><kbd>V</kbd></dt><dd>移動</dd>
+              <dt><kbd>H</kbd></dt><dd>手のひら</dd>
+              <dt><kbd>Space</kbd> + ドラッグ</dt><dd>一時的に移動</dd>
+            </dl>
+          </div>
+          <div>
+            <h3>編集</h3>
+            <dl>
+              <dt><kbd>Ctrl</kbd>+<kbd>Z</kbd></dt><dd>元に戻す</dd>
+              <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd></dt><dd>やり直す</dd>
+              <dt><kbd>Ctrl</kbd>+<kbd>J</kbd></dt><dd>レイヤーを複製</dd>
+              <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd></dt><dd>レイヤーを追加</dd>
+              <dt><kbd>X</kbd></dt><dd>レイヤーをクリア</dd>
+              <dt>方向キー</dt><dd>レイヤーを移動（Shift で 10px）</dd>
+              <dt><kbd>Ctrl</kbd>+<kbd>O</kbd> / <kbd>S</kbd></dt><dd>開く / 保存</dd>
+              <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd></dt><dd>PNG 書き出し</dd>
+            </dl>
+          </div>
+          <div>
+            <h3>表示・ブラシ</h3>
+            <dl>
+              <dt><kbd>[</kbd> / <kbd>]</kbd></dt><dd>ブラシサイズ</dd>
+              <dt>ホイール</dt><dd>ズーム</dd>
+              <dt><kbd>+</kbd> / <kbd>-</kbd></dt><dd>ズームイン / アウト</dd>
+              <dt><kbd>0</kbd> / <kbd>Alt</kbd>+<kbd>0</kbd></dt><dd>全体表示</dd>
+              <dt><kbd>1</kbd></dt><dd>100% 表示</dd>
+              <dt><kbd>?</kbd></dt><dd>このヘルプ</dd>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <input
       ref="fileInput"
@@ -461,102 +828,84 @@ onUnmounted(() => {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: #0a0a0a;
+  background: #101010;
   color: #e5e5e5;
+  position: relative;
+  font-family: Arial, 'Segoe UI', system-ui, sans-serif;
 }
-.topbar {
+.menubar {
   height: 46px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 10px;
-  border-bottom: 1px solid #232323;
-  background: #101010;
+  padding: 0 8px;
+  border-bottom: 1px solid #262626;
+  background: #141414;
   flex-shrink: 0;
-  gap: 12px;
-}
-.left,
-.right {
-  display: flex;
-  align-items: center;
   gap: 8px;
-  min-width: 0;
+  position: relative;
+  z-index: 40;
 }
-.center {
+.menubar-left,
+.menubar-right {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
-.divider {
-  width: 1px;
-  height: 20px;
-  background: #2a2a2a;
+.menubar-left {
+  flex: 1;
 }
-.logo-btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: none;
-  border: none;
-  color: inherit;
-  padding: 4px 6px;
-  border-radius: 6px;
-  flex-shrink: 0;
+.menubar-right {
+  flex: 1;
+  justify-content: flex-end;
 }
-.logo-btn:hover { background: #1a1a1a; }
-.logo-mark {
-  width: 23px;
-  height: 23px;
-  border-radius: 6px;
-  background: #34d399;
-  color: #06130d;
-  font-weight: 700;
-  font-size: 13px;
+.menubar-center {
   display: flex;
   align-items: center;
   justify-content: center;
-}
-.logo-text {
-  font-size: 13px;
-  font-weight: 600;
+  flex-shrink: 0;
 }
 .history-group {
   display: flex;
-  gap: 3px;
+  gap: 2px;
+  margin-left: 6px;
+  padding-left: 8px;
+  border-left: 1px solid #2a2a2a;
 }
-.icon-btn {
-  width: 30px;
-  height: 30px;
+.tb-btn {
+  width: 28px;
+  height: 28px;
   border: 1px solid transparent;
   background: transparent;
-  color: #b0b0b0;
-  border-radius: 6px;
+  color: #a9a9a9;
+  border-radius: 4px;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 0;
 }
-.icon-btn:hover:not(:disabled) {
-  background: #1d1d1d;
+.tb-btn:hover:not(:disabled) {
+  background: #1f1f1f;
   color: #fff;
 }
-.icon-btn:disabled {
+.tb-btn:disabled {
   opacity: 0.3;
   cursor: default;
 }
-.icon-btn svg {
-  width: 17px;
-  height: 17px;
+.tb-btn svg {
+  width: 16px;
+  height: 16px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.icon-btn.small {
-  width: 24px;
-  height: 24px;
-  font-size: 14px;
+.tb-btn.small {
+  width: 22px;
+  height: 22px;
+  font-size: 13px;
   color: #9a9a9a;
 }
 .doc-info {
@@ -564,70 +913,82 @@ onUnmounted(() => {
   color: #6f6f6f;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-.mode-pill {
-  font-size: 10px;
-  color: #7a7a7a;
-  border: 1px solid #2b2b2b;
-  border-radius: 999px;
-  padding: 2px 8px;
-  background: #161616;
+  margin-left: 6px;
 }
 .tool-pill {
   font-size: 11px;
-  color: #c8c8c8;
-  background: #1a1a1a;
-  border-radius: 999px;
-  padding: 3px 10px;
+  color: #bdbdbd;
+  background: #1d1d1d;
+  border: 1px solid #2a2a2a;
+  border-radius: 3px;
+  padding: 2px 10px;
   white-space: nowrap;
 }
-.ghost-btn {
-  background: #171717;
-  border: 1px solid #2c2c2c;
-  color: #c7c7c7;
-  font-size: 11px;
-  padding: 5px 10px;
-  border-radius: 6px;
+.tb-text {
+  background: transparent;
+  border: 1px solid transparent;
+  color: #b9b9b9;
+  font-size: 11.5px;
+  padding: 4px 8px;
+  border-radius: 4px;
   white-space: nowrap;
 }
-.ghost-btn:hover {
-  background: #202020;
-  border-color: #3b3b3b;
+.tb-text:hover {
+  background: #1f1f1f;
+  border-color: #2e2e2e;
   color: #fff;
 }
-.ghost-btn.accent {
-  background: #173a2a;
-  border-color: #2f6b4f;
-  color: #6ee7b7;
+.tb-sep {
+  width: 1px;
+  height: 18px;
+  background: #2a2a2a;
+  margin: 0 2px;
 }
-.ghost-btn.accent:hover {
-  background: #1c4632;
-  border-color: #3f8a65;
+.collab-indicator {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #6ee7b7;
+  background: #17261f;
+  border: 1px solid #2a4a3b;
+  border-radius: 3px;
+  padding: 2px 7px 2px 6px;
+  white-space: nowrap;
+}
+.live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34d399;
 }
 .zoom-control {
   display: flex;
   align-items: center;
   gap: 1px;
-  background: #171717;
+  background: #1a1a1a;
   border: 1px solid #2c2c2c;
-  border-radius: 6px;
+  border-radius: 4px;
   padding: 1px;
 }
 .zoom-value {
-  width: 52px;
-  height: 24px;
+  width: 46px;
+  height: 22px;
   border: none;
   background: transparent;
   color: #c7c7c7;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  border-radius: 4px;
+  border-radius: 3px;
 }
-.zoom-value:hover { background: #232323; }
+.zoom-value:hover {
+  background: #262626;
+}
 .main {
   flex: 1;
   display: flex;
   min-height: 0;
+  z-index: 1;
 }
 .canvas-area {
   flex: 1;
@@ -636,20 +997,24 @@ onUnmounted(() => {
   min-width: 0;
 }
 .statusbar {
-  height: 26px;
+  height: 24px;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 12px;
-  background: #101010;
-  border-top: 1px solid #1f1f1f;
+  padding: 0 10px;
+  background: #141414;
+  border-top: 1px solid #232323;
   font-size: 10.5px;
   color: #7d7d7d;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
-.statusbar .sep { color: #333; }
-.statusbar .grow { flex: 1; }
+.statusbar .sep {
+  color: #333;
+}
+.statusbar .grow {
+  flex: 1;
+}
 .shortcut {
   color: #5b5b5b;
   overflow: hidden;
@@ -658,5 +1023,89 @@ onUnmounted(() => {
 }
 .hidden-input {
   display: none;
+}
+.modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.modal {
+  width: min(760px, 94vw);
+  max-height: 86vh;
+  overflow-y: auto;
+  background: #181818;
+  border: 1px solid #303030;
+  border-radius: 8px;
+  box-shadow: 0 20px 60px rgb(0 0 0 / 60%);
+}
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 40px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid #282828;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.modal-close {
+  width: 26px;
+  height: 26px;
+  border: none;
+  background: transparent;
+  color: #999;
+  font-size: 17px;
+  border-radius: 4px;
+}
+.modal-close:hover {
+  background: #262626;
+  color: #fff;
+}
+.shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 18px;
+  padding: 14px 16px 18px;
+}
+.shortcut-grid h3 {
+  font-size: 11px;
+  color: #8a8a8a;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.shortcut-grid dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 10px;
+  align-items: baseline;
+}
+.shortcut-grid dt {
+  font-size: 11px;
+  color: #cfcfcf;
+  white-space: nowrap;
+}
+.shortcut-grid dd {
+  font-size: 11px;
+  color: #8f8f8f;
+}
+kbd {
+  display: inline-block;
+  font-family: inherit;
+  font-size: 10px;
+  background: #232323;
+  border: 1px solid #3a3a3a;
+  border-radius: 3px;
+  padding: 1px 5px;
+  color: #ddd;
+  line-height: 1.5;
+}
+@media (max-width: 900px) {
+  .shortcut-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

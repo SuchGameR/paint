@@ -72,8 +72,8 @@ const groups: { id: ToolId; label: string; key: string }[][] = [
 <style scoped>
 .right-tools {
   width: 52px;
-  background: #101010;
-  border-left: 1px solid #232323;
+  background: #141414;
+  border-left: 1px solid #262626;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -114,8 +114,8 @@ const groups: { id: ToolId; label: string; key: string }[][] = [
   color: #e5e5e5;
 }
 .tool-btn.active {
-  background: #16281f;
-  border-color: #2f6b4f;
-  color: #4ade80;
+  background: #272727;
+  border-color: #444;
+  color: #f0f0f0;
 }
 </style>
