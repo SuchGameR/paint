@@ -1,7 +1,7 @@
 {
   "name": "versepaint",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,11 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-<<<<<<< HEAD
     "trystero": "^0.21.8",
-=======
-    "pinia": "^2.3.0",
->>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
     "vue": "^3.5.13"
   },
   "devDependencies": {

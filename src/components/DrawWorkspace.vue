@@ -1,12 +1,5 @@
 <script setup lang="ts">
-<<<<<<< HEAD
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
-=======
-import { onMounted, ref } from 'vue'
-import { useAppStore } from '../stores/app'
-import { useLayerStore } from '../stores/layers'
-import { useHistoryStore } from '../stores/history'
->>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
 import CanvasView from './CanvasView.vue'
 import LeftPanel from './LeftPanel.vue'
 import RightTools from './RightTools.vue'
@@ -30,14 +23,12 @@ const props = defineProps<{
   settings: CanvasSettings
 }>()
 
-const app = useAppStore()
-const layers = useLayerStore()
-const history = useHistoryStore()
+const emit = defineEmits<{ back: [] }>()
+
 const canvasRef = ref<InstanceType<typeof CanvasView> | null>(null)
 const doc = shallowRef<PaintDocument>(new PaintDocument(props.settings))
 const version = ref(0)
 
-<<<<<<< HEAD
 const tool = ref<ToolId>('brush')
 const color = ref('#f97316')
 const brushSize = ref(14)
@@ -774,31 +765,11 @@ onUnmounted(() => {
   if (snapshotTimer) window.clearTimeout(snapshotTimer)
   for (const timer of cursorTimers.values()) window.clearTimeout(timer)
   cursorTimers.clear()
-=======
-onMounted(() => {
-  layers.initDefault()
-})
-
-function onKey(e: KeyboardEvent) {
-  const mod = e.metaKey || e.ctrlKey
-  if (mod && e.key === 'z' && !e.shiftKey) {
-    e.preventDefault()
-    canvasRef.value?.undo()
-  } else if (mod && (e.key === 'y' || (e.key === 'z' && e.shiftKey))) {
-    e.preventDefault()
-    canvasRef.value?.redo()
-  }
-}
-
-onMounted(() => {
-  window.addEventListener('keydown', onKey)
->>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
 })
 </script>
 
 <template>
   <div class="workspace">
-<<<<<<< HEAD
     <header class="menubar">
       <div class="menubar-left">
         <AppMenu
@@ -834,26 +805,11 @@ onMounted(() => {
               <path d="M15.5 9H8a4 4 0 0 0 0 8h2" />
             </svg>
           </button>
-=======
-    <header class="topbar">
-      <div class="left">
-        <button class="logo-btn" @click="app.goStart()" title="スタートに戻る">
-          <span class="logo-mark">V</span>
-          <span class="logo-text">VersePaint</span>
-        </button>
-      </div>
-
-      <div class="center">
-        <div class="mode-switch">
-          <button :class="{ active: app.mode === 'vector' }" @click="app.mode = 'vector'">ベクター</button>
-          <button :class="{ active: app.mode === 'raster' }" @click="app.mode = 'raster'">ラスター</button>
->>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
         </div>
 
         <span class="doc-info">{{ docLabel }}</span>
       </div>
 
-<<<<<<< HEAD
       <div class="menubar-center">
         <span class="tool-pill">{{ toolLabel }}</span>
       </div>
@@ -884,20 +840,10 @@ onMounted(() => {
           </button>
           <button class="tb-btn small" title="拡大 (+)" @click="zoomIn">＋</button>
         </div>
-=======
-      <div class="right">
-        <button class="ghost-btn" @click="canvasRef?.undo()" title="元に戻す (Ctrl+Z)">↩</button>
-        <button class="ghost-btn" @click="canvasRef?.redo()" title="やり直し (Ctrl+Y)">↪</button>
-        <button class="ghost-btn" @click="canvasRef?.resetView()" title="表示リセット">
-          {{ Math.round(app.zoom * 100) }}%
-        </button>
-        <span class="hint">{{ app.tool }} · {{ app.brushSize }}px</span>
->>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
       </div>
     </header>
 
     <div class="main">
-<<<<<<< HEAD
       <LeftPanel
         v-if="layersVisible"
         v-model:color="color"
@@ -957,13 +903,6 @@ onMounted(() => {
       </div>
 
       <RightTools :tool="tool" @set-tool="setTool" />
-=======
-      <LeftPanel />
-      <div class="canvas-area">
-        <CanvasView ref="canvasRef" />
-      </div>
-      <RightTools />
->>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
     </div>
 
     <footer class="statusbar">
@@ -1115,7 +1054,6 @@ onMounted(() => {
   border-radius: 4px;
   display: flex;
   align-items: center;
-<<<<<<< HEAD
   justify-content: center;
   padding: 0;
 }
@@ -1148,22 +1086,9 @@ onMounted(() => {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   margin-left: 6px;
-=======
-  gap: 8px;
-}
-.ghost-btn {
-  background: #1a1a1a;
-  border: 1px solid #333;
-  color: #ccc;
-  font-size: 12px;
-  padding: 4px 10px;
-  border-radius: 6px;
-  min-width: 32px;
->>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
 }
 .tool-pill {
   font-size: 11px;
-<<<<<<< HEAD
   color: #bdbdbd;
   background: #1d1d1d;
   border: 1px solid #2a2a2a;
@@ -1233,10 +1158,6 @@ onMounted(() => {
 }
 .zoom-value:hover {
   background: #262626;
-=======
-  color: #666;
-  margin-left: 4px;
->>>>>>> 06d0a8793dce00086a5d1bb6b30a986a7a4d7a87
 }
 .main {
   flex: 1;
