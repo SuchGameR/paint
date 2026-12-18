@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { BlendMode, LayerInfo } from '../art/types'
-import { BLEND_MODES } from '../art/types'
+import type {
+  BlendMode,
+  LayerInfo,
+  SelectionMode,
+  ShapeKind,
+  ToolId,
+} from '../art/types'
+import {
+  BLEND_MODES,
+  SELECTION_MODES,
+  SHAPE_KINDS,
+} from '../art/types'
 
 const props = defineProps<{
   layers: LayerInfo[]
@@ -13,6 +23,10 @@ const props = defineProps<{
   flow: number
   spacing: number
   stabilizer: number
+  tool: ToolId
+  selectionMode: SelectionMode
+  shapeKind: ShapeKind
+  fillTolerance: number
 }>()
 
 const emit = defineEmits<{
@@ -23,6 +37,9 @@ const emit = defineEmits<{
   'update:flow': [value: number]
   'update:spacing': [value: number]
   'update:stabilizer': [value: number]
+  'update:selectionMode': [value: SelectionMode]
+  'update:shapeKind': [value: ShapeKind]
+  'update:fillTolerance': [value: number]
   select: [id: string]
   add: []
   duplicate: []
@@ -199,8 +216,59 @@ function onBlend(e: Event) {
         </div>
       </section>
 
+      <section v-if="tool === 'select'" class="panel-section">
+        <div class="section-header"><span>選択</span></div>
+        <div class="mode-grid">
+          <button
+            v-for="mode in SELECTION_MODES"
+            :key="mode.id"
+            class="segment-btn"
+            :class="{ active: selectionMode === mode.id }"
+            type="button"
+            @click="emit('update:selectionMode', mode.id)"
+          >
+            {{ mode.label }}
+          </button>
+        </div>
+        <p class="hint">
+          ドラッグで範囲を作成。範囲内をドラッグで移動、ハンドルで拡大縮小・回転できます。
+          多角形はクリックで頂点を追加し、最初の点または Enter で確定。
+        </p>
+      </section>
+
+      <section v-if="tool === 'shape'" class="panel-section">
+        <div class="section-header"><span>図形</span></div>
+        <div class="mode-grid">
+          <button
+            v-for="kind in SHAPE_KINDS"
+            :key="kind.id"
+            class="segment-btn"
+            :class="{ active: shapeKind === kind.id }"
+            type="button"
+            @click="emit('update:shapeKind', kind.id)"
+          >
+            {{ kind.label }}
+          </button>
+        </div>
+        <p class="hint">Shift で角度や縦横比を固定できます。</p>
+      </section>
+
+      <section v-if="tool === 'bucket'" class="panel-section">
+        <div class="section-header"><span>塗りつぶし</span></div>
+        <div class="slider-row">
+          <label>許容差</label>
+          <input
+            type="range" min="0" max="255" :value="fillTolerance"
+            @input="emit('update:fillTolerance', num($event))"
+          />
+          <span class="val">{{ fillTolerance }}</span>
+        </div>
+      </section>
+
       <section class="panel-section">
-        <div class="section-header"><span>ブラシ</span></div>
+        <div class="section-header">
+          <span>{{ tool === 'text' ? 'テキスト' : tool === 'shape' ? 'ブラシ・線幅' : 'ブラシ' }}</span>
+        </div>
         <div class="slider-row">
           <label>サイズ</label>
           <input
@@ -512,6 +580,37 @@ function onBlend(e: Event) {
 .swatch.selected {
   outline: 2px solid #5b9a7e;
   outline-offset: 1px;
+}
+.hint {
+  font-size: 10.5px;
+  color: #7d7d7d;
+  line-height: 1.55;
+  margin-top: 8px;
+}
+.mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+  margin-top: 9px;
+}
+.segment-btn {
+  min-height: 28px;
+  border: 1px solid #2e2e2e;
+  background: #191919;
+  color: #b5b5b5;
+  border-radius: 5px;
+  font-size: 11px;
+  padding: 3px 6px;
+}
+.segment-btn:hover {
+  background: #222;
+  color: #fff;
+  border-color: #3d3d3d;
+}
+.segment-btn.active {
+  background: #24382f;
+  border-color: #3d6b57;
+  color: #9fe3c2;
 }
 .slider-row {
   display: flex;

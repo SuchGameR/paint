@@ -93,7 +93,32 @@ void props
                   やり直す<span v-if="canRedo" class="menu-hint">{{ redoLabel }}</span>
                 </button>
               </li>
+              <li class="menu-divider" role="separator"></li>
+              <li><button class="menu-command" type="button" @click="run('cut-selection')">切り取り<span class="menu-key">Ctrl+X</span></button></li>
+              <li><button class="menu-command" type="button" @click="run('copy-selection')">コピー<span class="menu-key">Ctrl+C</span></button></li>
+              <li><button class="menu-command" type="button" @click="run('paste-selection')">貼り付け<span class="menu-key">Ctrl+V</span></button></li>
+              <li><button class="menu-command" type="button" @click="run('delete-selection')">選択範囲を削除<span class="menu-key">Del</span></button></li>
+              <li class="menu-divider" role="separator"></li>
+              <li><button class="menu-command" type="button" @click="run('select-all')">すべて選択<span class="menu-key">Ctrl+A</span></button></li>
+              <li><button class="menu-command" type="button" @click="run('deselect')">選択を解除<span class="menu-key">Ctrl+D</span></button></li>
+              <li class="menu-divider" role="separator"></li>
               <li><button class="menu-command" type="button" @click="run('duplicate-layer')">レイヤーを複製</button></li>
+            </ul>
+          </details>
+        </li>
+        <li>
+          <details class="navigation-submenu">
+            <summary class="submenu-toggle">
+              選択
+              <span class="submenu-chevron" aria-hidden="true"></span>
+            </summary>
+            <ul class="submenu-menu">
+              <li><button class="menu-command" type="button" @click="run('rotate-selection-cw')">右に 90° 回転</button></li>
+              <li><button class="menu-command" type="button" @click="run('rotate-selection-ccw')">左に 90° 回転</button></li>
+              <li><button class="menu-command" type="button" @click="run('rotate-selection-180')">180° 回転</button></li>
+              <li class="menu-divider" role="separator"></li>
+              <li><button class="menu-command" type="button" @click="run('flip-selection-h')">左右反転</button></li>
+              <li><button class="menu-command" type="button" @click="run('flip-selection-v')">上下反転</button></li>
             </ul>
           </details>
         </li>
@@ -108,6 +133,10 @@ void props
               <li><button class="menu-command" type="button" @click="run('zoom-out')">ズームアウト</button></li>
               <li><button class="menu-command" type="button" @click="run('zoom-fit')">全体表示</button></li>
               <li><button class="menu-command" type="button" @click="run('zoom-100')">100% 表示</button></li>
+              <li class="menu-divider" role="separator"></li>
+              <li><button class="menu-command" type="button" @click="run('rotate-view-cw')">表示を右に回転<span class="menu-key">Alt+Wheel</span></button></li>
+              <li><button class="menu-command" type="button" @click="run('rotate-view-ccw')">表示を左に回転</button></li>
+              <li><button class="menu-command" type="button" @click="run('rotate-view-reset')">回転をリセット<span class="menu-key">Alt+0</span></button></li>
               <li class="menu-divider" role="separator"></li>
               <li>
                 <button class="menu-command" type="button" @click="run('toggle-layers')">
@@ -251,6 +280,12 @@ void props
   font-size: 10px;
   color: #777;
   margin-left: 8px;
+}
+.menu-key {
+  font-size: 10px;
+  color: #6f6f6f;
+  margin-left: 12px;
+  white-space: nowrap;
 }
 .exit-command {
   color: #ef4444;

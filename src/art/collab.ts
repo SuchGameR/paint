@@ -1,3 +1,4 @@
+import { joinRoom, selfId as libSelfId } from 'trystero'
 import type { LayerPatch, RemoteCursor, RemoteStroke } from './types'
 
 export interface CollabPeer {
@@ -39,6 +40,9 @@ const PEER_COLORS = [
   '#a3e635',
 ]
 
+const APP_ID = 'versepaint-collab-v1'
+const ACTION_NAME = 'vp'
+
 function colorFor(id: string) {
   let hash = 0
   for (let i = 0; i < id.length; i += 1) {
@@ -47,22 +51,12 @@ function colorFor(id: string) {
   return PEER_COLORS[Math.abs(hash) % PEER_COLORS.length]
 }
 
-function makeId() {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
-    return crypto.randomUUID()
-  }
-  return `peer-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-}
-
 interface WireMessage {
-  type: string
-  from: string
+  type: 'hello' | 'snapshot' | 'stroke' | 'patch' | 'offset' | 'chat' | 'cursor'
   name?: string
   color?: string
-  room?: string
   text?: string
   time?: number
-  data?: string
   json?: string
   stroke?: RemoteStroke
   patch?: LayerPatch
@@ -74,72 +68,125 @@ interface WireMessage {
 interface PeerState {
   name: string
   color: string
-  lastSeen: number
+}
+
+type Room = ReturnType<typeof joinRoom>
+type Sender = (data: string, targetPeers?: string | null) => Promise<unknown>
+
+function isWireMessage(value: unknown): value is WireMessage {
+  return Boolean(value && typeof value === 'object' && typeof (value as WireMessage).type === 'string')
 }
 
 export class CollabSession {
-  readonly selfId = makeId()
+  readonly selfId = libSelfId
   selfName = 'ゲスト'
   selfColor = colorFor(this.selfId)
 
-  private channel: BroadcastChannel | null = null
+  private room: Room | null = null
+  private sendMsg: Sender | null = null
   private handlers: CollabHandlers | null = null
   private peers = new Map<string, PeerState>()
-  private heartbeat: number | null = null
   private lastCursorSent = 0
-  private room = ''
+  private roomNameValue = ''
+  private connecting = false
 
   get active() {
-    return this.channel !== null
+    return this.room !== null
   }
 
   get roomName() {
-    return this.room
+    return this.roomNameValue
   }
 
   connect(room: string, name: string, handlers: CollabHandlers) {
     this.leave()
-    if (typeof BroadcastChannel === 'undefined') {
-      throw new Error('BroadcastChannel に対応していないブラウザです')
+    const trimmedRoom = room.trim()
+    if (!trimmedRoom) {
+      throw new Error('ルーム名を入力してください')
     }
-    this.room = room.trim()
+    this.roomNameValue = trimmedRoom
     this.selfName = name.trim() || 'ゲスト'
+    this.selfColor = colorFor(this.selfId)
     this.handlers = handlers
-    this.channel = new BroadcastChannel(`versepaint-collab-${this.room}`)
-    this.channel.onmessage = (event) => this.handle(event.data as WireMessage)
-    this.send({ type: 'hello' })
-    this.heartbeat = window.setInterval(() => {
-      this.send({ type: 'ping' })
-      this.prune()
-    }, 4000)
+    this.connecting = true
+
+    try {
+      const joined = joinRoom({ appId: APP_ID }, trimmedRoom)
+      this.room = joined
+      const [send, receive] = joined.makeAction<string>(ACTION_NAME)
+      this.sendMsg = (data, targetPeers) => send(data, targetPeers ?? null)
+      receive((raw, peerId) => {
+        if (typeof raw !== 'string') return
+        try {
+          const data: unknown = JSON.parse(raw)
+          if (isWireMessage(data)) this.handle(peerId, data)
+        } catch {
+          // ignore malformed payloads
+        }
+      })
+
+      joined.onPeerJoin((peerId) => {
+        if (!this.room) return
+        const known = this.peers.has(peerId)
+        if (!known) {
+          this.peers.set(peerId, { name: 'ゲスト', color: colorFor(peerId) })
+          this.emitPeers()
+        }
+        this.send(this.helloPayload(), peerId)
+        if (this.isLeaderBefore(peerId)) {
+          this.sendSnapshotTo(peerId)
+        }
+      })
+
+      joined.onPeerLeave((peerId) => {
+        this.peers.delete(peerId)
+        this.handlers?.onPeerLeft(peerId)
+        this.emitPeers()
+      })
+    } catch (err) {
+      this.room = null
+      this.sendMsg = null
+      this.handlers = null
+      this.roomNameValue = ''
+      this.connecting = false
+      throw err
+    }
+
+    this.connecting = false
     this.handlers.onStatus(true)
     this.emitPeers()
   }
 
   leave() {
-    if (!this.channel) return
-    this.send({ type: 'bye' })
-    this.channel.close()
-    this.channel = null
-    if (this.heartbeat !== null) {
-      window.clearInterval(this.heartbeat)
-      this.heartbeat = null
-    }
-    this.peers.clear()
+    const room = this.room
     const handlers = this.handlers
+    const hadSession = Boolean(room || handlers)
+    this.room = null
+    this.sendMsg = null
     this.handlers = null
-    this.room = ''
-    handlers?.onStatus(false)
-    handlers?.onPeers([])
+    this.peers.clear()
+    this.roomNameValue = ''
+    this.connecting = false
+    if (room) {
+      try {
+        void room.leave()
+      } catch {
+        // ignore teardown failures
+      }
+    }
+    if (hadSession) {
+      handlers?.onStatus(false)
+      handlers?.onPeers([])
+    }
   }
 
-  private send(message: Omit<WireMessage, 'from'>) {
-    if (!this.channel) return
-    const payload: WireMessage = { ...message, from: this.selfId }
+  private send(message: WireMessage, target?: string) {
+    if (!this.sendMsg) return
     try {
-      this.channel.postMessage(payload)
+      const payload = JSON.stringify(message)
+      void this.sendMsg(payload, target ?? null).catch(() => {})
     } catch {
-      // ignore oversized or closed channel errors
+      // ignore transport failures
     }
   }
 
@@ -161,64 +208,20 @@ export class CollabSession {
     this.handlers.onPeers(list)
   }
 
-  private prune() {
-    const now = Date.now()
-    let changed = false
-    for (const [id, state] of this.peers) {
-      if (now - state.lastSeen > 12000) {
-        this.peers.delete(id)
-        this.handlers?.onPeerLeft(id)
-        changed = true
-      }
-    }
-    if (changed) this.emitPeers()
-  }
-
-  private handle(message: WireMessage) {
-    if (!message || message.from === this.selfId) return
+  private handle(peerId: string, message: WireMessage) {
+    if (peerId === this.selfId) return
     const handlers = this.handlers
     if (!handlers) return
 
     switch (message.type) {
       case 'hello': {
-        const wasLeader = this.isLeaderBefore()
-        const known = this.peers.has(message.from)
-        this.peers.set(message.from, {
-          name: message.name || 'ゲスト',
-          color: message.color || colorFor(message.from),
-          lastSeen: Date.now(),
+        const known = this.peers.get(peerId)
+        this.peers.set(peerId, {
+          name: message.name || known?.name || 'ゲスト',
+          color: message.color || known?.color || colorFor(peerId),
         })
-        this.send({ type: 'peer' })
         this.emitPeers()
-        if (wasLeader && !known) {
-          this.sendSnapshot()
-        }
-        break
-      }
-      case 'ping':
-      case 'peer': {
-        const existing = this.peers.get(message.from)
-        if (!existing || message.name) {
-          this.peers.set(message.from, {
-            name: message.name || existing?.name || 'ゲスト',
-            color: message.color || existing?.color || colorFor(message.from),
-            lastSeen: Date.now(),
-          })
-          this.emitPeers()
-        } else {
-          existing.lastSeen = Date.now()
-        }
-        if (message.type === 'ping' && !existing) {
-          this.send({ type: 'peer' })
-          this.emitPeers()
-        }
-        break
-      }
-      case 'bye': {
-        if (this.peers.delete(message.from)) {
-          handlers.onPeerLeft(message.from)
-          this.emitPeers()
-        }
+        if (!known) this.send(this.helloPayload(), peerId)
         break
       }
       case 'snapshot': {
@@ -241,11 +244,12 @@ export class CollabSession {
       }
       case 'chat': {
         if (message.text) {
+          const state = this.peers.get(peerId)
           handlers.onChat({
-            id: `${message.from}-${message.time ?? Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            peerId: message.from,
-            name: message.name || 'ゲスト',
-            color: message.color || colorFor(message.from),
+            id: `${peerId}-${message.time ?? Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            peerId,
+            name: state?.name || message.name || 'ゲスト',
+            color: state?.color || colorFor(peerId),
             text: message.text,
             time: message.time ?? Date.now(),
           })
@@ -254,10 +258,11 @@ export class CollabSession {
       }
       case 'cursor': {
         if (typeof message.x === 'number' && typeof message.y === 'number') {
+          const state = this.peers.get(peerId)
           handlers.onCursor({
-            id: message.from,
-            name: message.name || 'ゲスト',
-            color: message.color || colorFor(message.from),
+            id: peerId,
+            name: state?.name || message.name || 'ゲスト',
+            color: state?.color || colorFor(peerId),
             x: message.x,
             y: message.y,
           })
@@ -269,18 +274,23 @@ export class CollabSession {
     }
   }
 
-  private sendSnapshot() {
-    if (!this.channel || !this.handlers) return
+  private helloPayload(): WireMessage {
+    return { type: 'hello', name: this.selfName, color: this.selfColor }
+  }
+
+  private sendSnapshotTo(peerId?: string) {
+    if (!this.room || !this.handlers) return
     try {
       const json = this.handlers.getSnapshot()
-      this.send({ type: 'snapshot', json })
+      this.send({ type: 'snapshot', json }, peerId)
     } catch {
       // ignore serialization failures
     }
   }
 
   broadcastSnapshot() {
-    this.sendSnapshot()
+    if (!this.room) return
+    this.sendSnapshotTo()
   }
 
   sendStroke(stroke: RemoteStroke) {
@@ -302,7 +312,7 @@ export class CollabSession {
     const trimmed = text.trim()
     if (!trimmed || !this.active) return null
     const time = Date.now()
-    this.send({ type: 'chat', text: trimmed, time })
+    this.send({ type: 'chat', text: trimmed, time, name: this.selfName, color: this.selfColor })
     return {
       id: `${this.selfId}-${time}`,
       peerId: this.selfId,
@@ -318,6 +328,10 @@ export class CollabSession {
     const now = performance.now()
     if (now - this.lastCursorSent < 70) return
     this.lastCursorSent = now
-    this.send({ type: 'cursor', x, y })
+    this.send({ type: 'cursor', x, y, name: this.selfName, color: this.selfColor })
+  }
+
+  get identityReady() {
+    return this.connecting || Boolean(this.room)
   }
 }

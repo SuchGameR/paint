@@ -1,16 +1,23 @@
+import { stamp } from './brush'
 import { HistoryStack } from './history'
 import {
-  INFINITE_SURFACE_SIZE,
+  CHUNK_SIZE,
   type BlendMode,
   type CanvasBackground,
   type CanvasSettings,
+  type Chunk,
   type DocumentMode,
   type Layer,
   type LayerInfo,
   type LayerPatch,
   type Rect,
 } from './types'
-import { clampRect } from './util'
+import {
+  clamp,
+  cloneCanvas,
+  floodFill,
+  unionRect,
+} from './util'
 
 let layerSequence = 0
 
@@ -27,70 +34,84 @@ function requireContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
   return ctx
 }
 
-function makeLayer(name: string, width: number, height: number): Layer {
-  const canvas = createCanvas(width, height)
+export function chunkKey(cx: number, cy: number) {
+  return `${cx},${cy}`
+}
+
+function makeChunk(cx: number, cy: number, source?: HTMLCanvasElement): Chunk {
+  const canvas = createCanvas(CHUNK_SIZE, CHUNK_SIZE)
+  const ctx = requireContext(canvas)
+  if (source) ctx.drawImage(source, 0, 0)
+  return { cx, cy, canvas, ctx }
+}
+
+function makeLayer(name: string): Layer {
   return {
     id: `layer-${++layerSequence}`,
     name,
     visible: true,
     opacity: 1,
     blend: 'source-over',
-    canvas,
-    ctx: requireContext(canvas),
+    chunks: new Map(),
     offsetX: 0,
     offsetY: 0,
   }
 }
 
-function unionRect(a: Rect, b: Rect): Rect {
-  const x = Math.min(a.x, b.x)
-  const y = Math.min(a.y, b.y)
-  const right = Math.max(a.x + a.w, b.x + b.w)
-  const bottom = Math.max(a.y + a.h, b.y + b.h)
-  return { x, y, w: right - x, h: bottom - y }
+function unionNullable(a: Rect | null, b: Rect): Rect {
+  return a ? unionRect(a, b) : b
 }
 
-interface TileEntry {
-  x: number
-  y: number
-  w: number
-  h: number
-  before: ImageData
+interface ChunkRecord {
+  cx: number
+  cy: number
+  before: HTMLCanvasElement | null
 }
 
-export class TileSnapshot {
-  private tiles = new Map<string, TileEntry>()
+export class ChunkSnapshot {
+  private records = new Map<string, ChunkRecord>()
 
-  constructor(private readonly tileSize = 512) {}
+  constructor(readonly layer: Layer) {}
 
-  capture(layer: Layer, rect: Rect) {
-    const size = this.tileSize
-    const maxW = layer.canvas.width
-    const maxH = layer.canvas.height
-    const startX = Math.max(0, Math.floor(rect.x / size) * size)
-    const startY = Math.max(0, Math.floor(rect.y / size) * size)
-    const endX = Math.min(maxW, Math.ceil((rect.x + rect.w) / size) * size)
-    const endY = Math.min(maxH, Math.ceil((rect.y + rect.h) / size) * size)
+  get empty() {
+    return this.records.size === 0
+  }
 
-    for (let ty = startY; ty < endY; ty += size) {
-      for (let tx = startX; tx < endX; tx += size) {
-        const w = Math.min(size, maxW - tx)
-        const h = Math.min(size, maxH - ty)
-        if (w <= 0 || h <= 0) continue
-        const key = `${tx},${ty}`
-        if (this.tiles.has(key)) continue
-        const before = layer.ctx.getImageData(tx, ty, w, h)
-        this.tiles.set(key, { x: tx, y: ty, w, h, before })
+  has(cx: number, cy: number) {
+    return this.records.has(chunkKey(cx, cy))
+  }
+
+  capture(cx: number, cy: number) {
+    const key = chunkKey(cx, cy)
+    if (this.records.has(key)) return
+    const chunk = this.layer.chunks.get(key)
+    this.records.set(key, {
+      cx,
+      cy,
+      before: chunk ? cloneCanvas(chunk.canvas) : null,
+    })
+  }
+
+  captureRange(cx0: number, cy0: number, cx1: number, cy1: number) {
+    for (let cy = cy0; cy <= cy1; cy += 1) {
+      for (let cx = cx0; cx <= cx1; cx += 1) {
+        this.capture(cx, cy)
       }
     }
   }
 
-  get empty() {
-    return this.tiles.size === 0
+  setBefore(cx: number, cy: number, before: HTMLCanvasElement | null) {
+    this.records.set(chunkKey(cx, cy), { cx, cy, before })
   }
 
-  entries(): TileEntry[] {
-    return Array.from(this.tiles.values())
+  captureAll() {
+    for (const chunk of this.layer.chunks.values()) {
+      this.capture(chunk.cx, chunk.cy)
+    }
+  }
+
+  entries(): ChunkRecord[] {
+    return Array.from(this.records.values())
   }
 }
 
@@ -102,12 +123,16 @@ interface SerializedLayer {
   blend: BlendMode
   offsetX: number
   offsetY: number
+  x?: number
+  y?: number
+  w?: number
+  h?: number
   data: string
 }
 
 export interface SerializedDocument {
   app: 'VersePaint'
-  version: 1
+  version: 2
   mode?: DocumentMode
   width: number
   height: number
@@ -125,42 +150,37 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   })
 }
 
+function chunkRect(cx: number, cy: number): Rect {
+  return { x: cx * CHUNK_SIZE, y: cy * CHUNK_SIZE, w: CHUNK_SIZE, h: CHUNK_SIZE }
+}
+
 export class PaintDocument {
   readonly width: number
   readonly height: number
   readonly background: CanvasBackground
   readonly mode: DocumentMode
   readonly history = new HistoryStack(60)
-  readonly composite: HTMLCanvasElement
-  private readonly compositeCtx: CanvasRenderingContext2D
   private readonly thumbs = new Map<string, string>()
 
   layers: Layer[] = []
   activeId = ''
-  private fullDirty = true
-  private dirtyRect: Rect | null = null
+  revision = 0
 
   constructor(settings: CanvasSettings) {
     this.mode = settings.mode === 'infinite' ? 'infinite' : 'finite'
     if (this.mode === 'infinite') {
-      this.width = INFINITE_SURFACE_SIZE
-      this.height = INFINITE_SURFACE_SIZE
+      this.width = 0
+      this.height = 0
       this.background = 'transparent'
     } else {
       this.width = Math.max(16, Math.min(8192, Math.round(settings.width)))
       this.height = Math.max(16, Math.min(8192, Math.round(settings.height)))
       this.background = settings.background
     }
-    this.composite = createCanvas(this.width, this.height)
-    this.compositeCtx = requireContext(this.composite)
 
-    const layer = makeLayer(this.mode === 'infinite' ? 'レイヤー 1' : 'レイヤー 1', this.width, this.height)
+    const layer = makeLayer('レイヤー 1')
     this.layers.push(layer)
     this.activeId = layer.id
-  }
-
-  get dirty() {
-    return this.fullDirty || this.dirtyRect !== null
   }
 
   get activeLayer(): Layer | undefined {
@@ -179,86 +199,105 @@ export class PaintDocument {
     )}${pad(now.getMinutes())}${pad(now.getSeconds())}`
   }
 
-  markDirty(rect?: Rect) {
-    if (!rect) {
-      this.fullDirty = true
-      this.dirtyRect = null
-      return
+  private touch(layer?: Layer) {
+    if (layer) this.thumbs.delete(layer.id)
+    this.revision += 1
+  }
+
+  invalidate(layer?: Layer) {
+    this.touch(layer)
+  }
+
+  restoreSnapshot(layer: Layer, snapshot: ChunkSnapshot) {
+    for (const record of snapshot.entries()) {
+      this.setChunkCanvas(layer, record.cx, record.cy, record.before)
     }
-    if (this.fullDirty) return
-    const clamped = clampRect(rect, this.width, this.height)
-    if (!clamped) return
-    this.dirtyRect = this.dirtyRect ? unionRect(this.dirtyRect, clamped) : clamped
+    this.touch(layer)
   }
 
-  markLayerChanged(layer: Layer, rect?: Rect) {
-    this.thumbs.delete(layer.id)
-    this.markDirty(rect)
+  private chunkOverlapsDoc(cx: number, cy: number) {
+    if (this.mode === 'infinite') return true
+    const x0 = cx * CHUNK_SIZE
+    const y0 = cy * CHUNK_SIZE
+    return (
+      x0 < this.width &&
+      x0 + CHUNK_SIZE > 0 &&
+      y0 < this.height &&
+      y0 + CHUNK_SIZE > 0
+    )
   }
 
-  private structural(label: string, mutate: () => void) {
-    const beforeLayers = this.layers.slice()
-    const beforeActive = this.activeId
-    mutate()
-    const afterLayers = this.layers.slice()
-    const afterActive = this.activeId
-    this.history.push({
-      label,
-      undo: () => {
-        this.layers = beforeLayers.slice()
-        this.activeId = beforeActive
-        this.markDirty()
-      },
-      redo: () => {
-        this.layers = afterLayers.slice()
-        this.activeId = afterActive
-        this.markDirty()
-      },
-    })
-    this.markDirty()
-  }
-
-  private redrawRegion(region: Rect) {
-    const ctx = this.compositeCtx
-    ctx.globalAlpha = 1
-    ctx.globalCompositeOperation = 'source-over'
-    ctx.clearRect(region.x, region.y, region.w, region.h)
-    if (this.background === 'white') {
-      ctx.fillStyle = '#ffffff'
-      ctx.fillRect(region.x, region.y, region.w, region.h)
+  private chunkRangeForRect(rect: Rect) {
+    return {
+      cx0: Math.floor(rect.x / CHUNK_SIZE),
+      cy0: Math.floor(rect.y / CHUNK_SIZE),
+      cx1: Math.floor((rect.x + rect.w - 1) / CHUNK_SIZE),
+      cy1: Math.floor((rect.y + rect.h - 1) / CHUNK_SIZE),
     }
+  }
+
+  private ensureChunk(layer: Layer, cx: number, cy: number): Chunk {
+    const key = chunkKey(cx, cy)
+    let chunk = layer.chunks.get(key)
+    if (!chunk) {
+      chunk = makeChunk(cx, cy)
+      layer.chunks.set(key, chunk)
+    }
+    return chunk
+  }
+
+  clampLocalRect(rect: Rect): Rect | null {
+    let x0 = Math.floor(rect.x)
+    let y0 = Math.floor(rect.y)
+    let x1 = Math.ceil(rect.x + rect.w)
+    let y1 = Math.ceil(rect.y + rect.h)
+    if (this.mode === 'finite') {
+      x0 = Math.max(0, x0)
+      y0 = Math.max(0, y0)
+      x1 = Math.min(this.width, x1)
+      y1 = Math.min(this.height, y1)
+    }
+    if (x1 <= x0 || y1 <= y0) return null
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+  }
+
+  layerLocalBounds(layer: Layer): Rect | null {
+    let bounds: Rect | null = null
+    for (const chunk of layer.chunks.values()) {
+      bounds = unionNullable(bounds, chunkRect(chunk.cx, chunk.cy))
+    }
+    return bounds
+  }
+
+  layerWorldBounds(layer: Layer): Rect | null {
+    const local = this.layerLocalBounds(layer)
+    if (!local) return null
+    if (this.mode === 'finite') {
+      const clipped = this.clampLocalRect(local)
+      if (!clipped) return null
+      return {
+        x: clipped.x + layer.offsetX,
+        y: clipped.y + layer.offsetY,
+        w: clipped.w,
+        h: clipped.h,
+      }
+    }
+    return {
+      x: local.x + layer.offsetX,
+      y: local.y + layer.offsetY,
+      w: local.w,
+      h: local.h,
+    }
+  }
+
+  contentWorldBounds(): Rect | null {
+    let bounds: Rect | null = null
     for (const layer of this.layers) {
       if (!layer.visible || layer.opacity <= 0) continue
-      ctx.globalAlpha = layer.opacity
-      ctx.globalCompositeOperation = layer.blend
-      ctx.drawImage(
-        layer.canvas,
-        region.x - layer.offsetX,
-        region.y - layer.offsetY,
-        region.w,
-        region.h,
-        region.x,
-        region.y,
-        region.w,
-        region.h
-      )
+      const layerBounds = this.layerWorldBounds(layer)
+      if (layerBounds) bounds = unionNullable(bounds, layerBounds)
     }
-    ctx.globalAlpha = 1
-    ctx.globalCompositeOperation = 'source-over'
-  }
-
-  recompose() {
-    if (this.fullDirty) {
-      this.fullDirty = false
-      this.dirtyRect = null
-      this.redrawRegion({ x: 0, y: 0, w: this.width, h: this.height })
-      return
-    }
-    if (this.dirtyRect) {
-      const region = this.dirtyRect
-      this.dirtyRect = null
-      this.redrawRegion(region)
-    }
+    return bounds
   }
 
   layerThumb(layer: Layer): string {
@@ -268,12 +307,6 @@ export class PaintDocument {
     const size = 52
     const canvas = createCanvas(size, size)
     const ctx = requireContext(canvas)
-    const scale = Math.min(size / this.width, size / this.height)
-    const dw = this.width * scale
-    const dh = this.height * scale
-    const dx = (size - dw) / 2
-    const dy = (size - dh) / 2
-
     const cell = 4
     for (let y = 0; y < size; y += cell) {
       for (let x = 0; x < size; x += cell) {
@@ -282,21 +315,41 @@ export class PaintDocument {
       }
     }
 
-    ctx.save()
-    ctx.beginPath()
-    ctx.rect(dx, dy, dw, dh)
-    ctx.clip()
-    ctx.fillStyle = '#ffffff'
-    ctx.fillRect(dx, dy, dw, dh)
-    ctx.imageSmoothingEnabled = true
-    ctx.drawImage(
-      layer.canvas,
-      dx + layer.offsetX * scale,
-      dy + layer.offsetY * scale,
-      layer.canvas.width * scale,
-      layer.canvas.height * scale
-    )
-    ctx.restore()
+    const finite = this.mode === 'finite'
+    const bounds: Rect | null = finite
+      ? { x: 0, y: 0, w: this.width, h: this.height }
+      : this.layerLocalBounds(layer)
+    if (bounds) {
+      const scale = Math.min(size / bounds.w, size / bounds.h)
+      const dw = bounds.w * scale
+      const dh = bounds.h * scale
+      const dx = (size - dw) / 2
+      const dy = (size - dh) / 2
+      const baseX = finite ? 0 : bounds.x + layer.offsetX
+      const baseY = finite ? 0 : bounds.y + layer.offsetY
+
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(dx, dy, dw, dh)
+      ctx.clip()
+      if (this.background === 'white') {
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(dx, dy, dw, dh)
+      }
+      ctx.imageSmoothingEnabled = true
+      for (const chunk of layer.chunks.values()) {
+        const wx = chunk.cx * CHUNK_SIZE + layer.offsetX
+        const wy = chunk.cy * CHUNK_SIZE + layer.offsetY
+        ctx.drawImage(
+          chunk.canvas,
+          dx + (wx - baseX) * scale,
+          dy + (wy - baseY) * scale,
+          CHUNK_SIZE * scale,
+          CHUNK_SIZE * scale
+        )
+      }
+      ctx.restore()
+    }
 
     const url = canvas.toDataURL()
     this.thumbs.set(layer.id, url)
@@ -323,8 +376,30 @@ export class PaintDocument {
     }
   }
 
+  private structural(label: string, mutate: () => void) {
+    const beforeLayers = this.layers.slice()
+    const beforeActive = this.activeId
+    mutate()
+    const afterLayers = this.layers.slice()
+    const afterActive = this.activeId
+    this.history.push({
+      label,
+      undo: () => {
+        this.layers = beforeLayers.slice()
+        this.activeId = beforeActive
+        this.touch()
+      },
+      redo: () => {
+        this.layers = afterLayers.slice()
+        this.activeId = afterActive
+        this.touch()
+      },
+    })
+    this.touch()
+  }
+
   addLayer(): Layer {
-    const layer = makeLayer(`レイヤー ${this.layers.length + 1}`, this.width, this.height)
+    const layer = makeLayer(`レイヤー ${this.layers.length + 1}`)
     this.structural('レイヤーを追加', () => {
       const index = this.layers.findIndex((item) => item.id === this.activeId)
       const insertAt = index >= 0 ? index + 1 : this.layers.length
@@ -337,13 +412,16 @@ export class PaintDocument {
   duplicateLayer(id = this.activeId): Layer | null {
     const source = this.layers.find((layer) => layer.id === id)
     if (!source) return null
-    const copy = makeLayer(`${source.name} のコピー`, this.width, this.height)
+    const copy = makeLayer(`${source.name} のコピー`)
     copy.visible = source.visible
     copy.opacity = source.opacity
     copy.blend = source.blend
     copy.offsetX = source.offsetX
     copy.offsetY = source.offsetY
-    copy.ctx.drawImage(source.canvas, 0, 0)
+    for (const chunk of source.chunks.values()) {
+      const cloned = makeChunk(chunk.cx, chunk.cy, chunk.canvas)
+      copy.chunks.set(chunkKey(chunk.cx, chunk.cy), cloned)
+    }
     this.structural('レイヤーを複製', () => {
       const index = this.layers.indexOf(source)
       this.layers.splice(index + 1, 0, copy)
@@ -382,16 +460,26 @@ export class PaintDocument {
     if (index <= 0) return false
     const upper = this.layers[index]
     const lower = this.layers[index - 1]
-    const merged = makeLayer(`${lower.name} + ${upper.name}`, this.width, this.height)
+    const merged = makeLayer(`${lower.name} + ${upper.name}`)
     merged.visible = lower.visible || upper.visible
-    merged.ctx.globalAlpha = lower.opacity
-    merged.ctx.globalCompositeOperation = lower.blend
-    merged.ctx.drawImage(lower.canvas, lower.offsetX, lower.offsetY)
-    merged.ctx.globalAlpha = upper.opacity
-    merged.ctx.globalCompositeOperation = upper.blend
-    merged.ctx.drawImage(upper.canvas, upper.offsetX, upper.offsetY)
-    merged.ctx.globalAlpha = 1
-    merged.ctx.globalCompositeOperation = 'source-over'
+    const paintLayer = (layer: Layer) => {
+      for (const chunk of layer.chunks.values()) {
+        const wx = chunk.cx * CHUNK_SIZE + layer.offsetX
+        const wy = chunk.cy * CHUNK_SIZE + layer.offsetY
+        this.drawOnLayer(
+          merged,
+          { x: wx, y: wy, w: CHUNK_SIZE, h: CHUNK_SIZE },
+          null,
+          (ctx) => {
+            ctx.globalAlpha = layer.opacity
+            ctx.globalCompositeOperation = layer.blend
+            ctx.drawImage(chunk.canvas, wx, wy)
+          }
+        )
+      }
+    }
+    paintLayer(lower)
+    paintLayer(upper)
     this.structural('下のレイヤーと結合', () => {
       this.layers.splice(index - 1, 2, merged)
       this.activeId = merged.id
@@ -401,10 +489,10 @@ export class PaintDocument {
 
   clearLayer(id = this.activeId) {
     const layer = this.layers.find((item) => item.id === id)
-    if (!layer) return
-    const snapshot = new TileSnapshot()
-    snapshot.capture(layer, { x: 0, y: 0, w: this.width, h: this.height })
-    layer.ctx.clearRect(0, 0, this.width, this.height)
+    if (!layer || layer.chunks.size === 0) return
+    const snapshot = new ChunkSnapshot(layer)
+    snapshot.captureAll()
+    layer.chunks.clear()
     this.commitSnapshot(layer, snapshot, 'レイヤーをクリア')
   }
 
@@ -412,21 +500,21 @@ export class PaintDocument {
     const layer = this.layers.find((item) => item.id === id)
     if (!layer) return
     layer.visible = visible
-    this.markDirty()
+    this.touch()
   }
 
   setLayerOpacity(id: string, opacity: number) {
     const layer = this.layers.find((item) => item.id === id)
     if (!layer) return
     layer.opacity = Math.max(0, Math.min(1, opacity))
-    this.markDirty()
+    this.touch()
   }
 
   setLayerBlend(id: string, blend: BlendMode) {
     const layer = this.layers.find((item) => item.id === id)
     if (!layer) return
     layer.blend = blend
-    this.markDirty()
+    this.touch()
   }
 
   renameLayer(id: string, name: string) {
@@ -442,7 +530,7 @@ export class PaintDocument {
     if (!layer) return
     layer.offsetX = x
     layer.offsetY = y
-    this.markDirty()
+    this.touch()
   }
 
   setLayerOffsetByIndex(index: number, x: number, y: number) {
@@ -450,7 +538,7 @@ export class PaintDocument {
     if (!layer) return
     layer.offsetX = x
     layer.offsetY = y
-    this.markDirty()
+    this.touch(layer)
   }
 
   commitOffset(layer: Layer, fromX: number, fromY: number, toX: number, toY: number) {
@@ -460,78 +548,311 @@ export class PaintDocument {
       undo: () => {
         layer.offsetX = fromX
         layer.offsetY = fromY
-        this.markLayerChanged(layer)
+        this.touch(layer)
       },
       redo: () => {
         layer.offsetX = toX
         layer.offsetY = toY
-        this.markLayerChanged(layer)
+        this.touch(layer)
       },
     })
-    this.markLayerChanged(layer)
+    this.touch(layer)
   }
 
-  commitSnapshot(layer: Layer, snapshot: TileSnapshot, label: string) {
+  private setChunkCanvas(layer: Layer, cx: number, cy: number, data: HTMLCanvasElement | null) {
+    const key = chunkKey(cx, cy)
+    if (!data) {
+      layer.chunks.delete(key)
+      return
+    }
+    layer.chunks.set(key, makeChunk(cx, cy, data))
+  }
+
+  commitSnapshot(layer: Layer, snapshot: ChunkSnapshot, label: string) {
     const items = snapshot.entries()
     if (items.length === 0) return
-    const afters = items.map((tile) => layer.ctx.getImageData(tile.x, tile.y, tile.w, tile.h))
-    let union: Rect = { x: items[0].x, y: items[0].y, w: items[0].w, h: items[0].h }
-    for (const tile of items) {
-      union = unionRect(union, { x: tile.x, y: tile.y, w: tile.w, h: tile.h })
+    const entries = items.map((item) => {
+      const chunk = layer.chunks.get(chunkKey(item.cx, item.cy))
+      return {
+        cx: item.cx,
+        cy: item.cy,
+        before: item.before,
+        after: chunk ? cloneCanvas(chunk.canvas) : null,
+      }
+    })
+    const apply = (state: 'before' | 'after') => {
+      for (const entry of entries) {
+        this.setChunkCanvas(layer, entry.cx, entry.cy, entry[state])
+      }
+      this.touch(layer)
     }
     this.history.push({
       label,
-      undo: () => {
-        items.forEach((tile) => layer.ctx.putImageData(tile.before, tile.x, tile.y))
-        this.markLayerChanged(layer, union)
-      },
-      redo: () => {
-        items.forEach((tile, i) => layer.ctx.putImageData(afters[i], tile.x, tile.y))
-        this.markLayerChanged(layer, union)
-      },
+      undo: () => apply('before'),
+      redo: () => apply('after'),
     })
-    this.markLayerChanged(layer, union)
+    this.touch(layer)
+  }
+
+  drawOnLayer(
+    layer: Layer,
+    localRect: Rect,
+    snapshot: ChunkSnapshot | null,
+    draw: (ctx: CanvasRenderingContext2D) => void
+  ) {
+    const clamped = this.clampLocalRect(localRect)
+    if (!clamped) return
+    const { cx0, cy0, cx1, cy1 } = this.chunkRangeForRect(clamped)
+    for (let cy = cy0; cy <= cy1; cy += 1) {
+      for (let cx = cx0; cx <= cx1; cx += 1) {
+        if (this.mode === 'finite' && !this.chunkOverlapsDoc(cx, cy)) continue
+        snapshot?.capture(cx, cy)
+        const chunk = this.ensureChunk(layer, cx, cy)
+        const ctx = chunk.ctx
+        ctx.save()
+        ctx.translate(-cx * CHUNK_SIZE, -cy * CHUNK_SIZE)
+        draw(ctx)
+        ctx.restore()
+      }
+    }
+    this.touch(layer)
+  }
+
+  paintStamp(
+    layer: Layer,
+    worldX: number,
+    worldY: number,
+    radius: number,
+    color: string,
+    hardness: number,
+    alpha: number,
+    eraser: boolean,
+    snapshot: ChunkSnapshot | null = null
+  ) {
+    const lx = worldX - layer.offsetX
+    const ly = worldY - layer.offsetY
+    const pad = radius + 3
+    const cx0 = Math.floor((lx - pad) / CHUNK_SIZE)
+    const cy0 = Math.floor((ly - pad) / CHUNK_SIZE)
+    const cx1 = Math.floor((lx + pad) / CHUNK_SIZE)
+    const cy1 = Math.floor((ly + pad) / CHUNK_SIZE)
+    for (let cy = cy0; cy <= cy1; cy += 1) {
+      for (let cx = cx0; cx <= cx1; cx += 1) {
+        if (this.mode === 'finite' && !this.chunkOverlapsDoc(cx, cy)) continue
+        snapshot?.capture(cx, cy)
+        const chunk = this.ensureChunk(layer, cx, cy)
+        const ctx = chunk.ctx
+        ctx.save()
+        ctx.translate(-cx * CHUNK_SIZE, -cy * CHUNK_SIZE)
+        stamp(ctx, lx, ly, radius, color, hardness, alpha, eraser)
+        ctx.restore()
+      }
+    }
+    this.touch(layer)
+  }
+
+  readLocalRegion(layer: Layer, rect: Rect): { canvas: HTMLCanvasElement; x: number; y: number; w: number; h: number } {
+    const x = Math.floor(rect.x)
+    const y = Math.floor(rect.y)
+    const w = Math.max(1, Math.ceil(rect.x + rect.w) - x)
+    const h = Math.max(1, Math.ceil(rect.y + rect.h) - y)
+    const canvas = createCanvas(w, h)
+    const ctx = requireContext(canvas)
+    const { cx0, cy0, cx1, cy1 } = this.chunkRangeForRect({ x, y, w, h })
+    for (let cy = cy0; cy <= cy1; cy += 1) {
+      for (let cx = cx0; cx <= cx1; cx += 1) {
+        const chunk = layer.chunks.get(chunkKey(cx, cy))
+        if (!chunk) continue
+        const originX = cx * CHUNK_SIZE
+        const originY = cy * CHUNK_SIZE
+        const ix0 = Math.max(x, originX)
+        const iy0 = Math.max(y, originY)
+        const ix1 = Math.min(x + w, originX + CHUNK_SIZE)
+        const iy1 = Math.min(y + h, originY + CHUNK_SIZE)
+        if (ix1 <= ix0 || iy1 <= iy0) continue
+        ctx.drawImage(
+          chunk.canvas,
+          ix0 - originX,
+          iy0 - originY,
+          ix1 - ix0,
+          iy1 - iy0,
+          ix0 - x,
+          iy0 - y,
+          ix1 - ix0,
+          iy1 - iy0
+        )
+      }
+    }
+    return { canvas, x, y, w, h }
+  }
+
+  fillLayer(
+    layer: Layer,
+    localX: number,
+    localY: number,
+    color: { r: number; g: number; b: number; a: number },
+    tolerance: number,
+    bounds: Rect
+  ): Rect | null {
+    let region: Rect | null = {
+      x: Math.floor(bounds.x),
+      y: Math.floor(bounds.y),
+      w: Math.ceil(bounds.w),
+      h: Math.ceil(bounds.h),
+    }
+    if (this.mode === 'finite') {
+      region = this.clampLocalRect(region)
+      if (!region) return null
+    } else if (!region || region.w <= 0 || region.h <= 0) {
+      return null
+    }
+    const MAX_DIM = 4096
+    if (region.w > MAX_DIM) {
+      region.x = clamp(Math.round(localX - MAX_DIM / 2), region.x, region.x + region.w - MAX_DIM)
+      region.w = MAX_DIM
+    }
+    if (region.h > MAX_DIM) {
+      region.y = clamp(Math.round(localY - MAX_DIM / 2), region.y, region.y + region.h - MAX_DIM)
+      region.h = MAX_DIM
+    }
+    const rx = Math.floor(localX)
+    const ry = Math.floor(localY)
+    if (rx < region.x || ry < region.y || rx >= region.x + region.w || ry >= region.y + region.h) {
+      return null
+    }
+
+    const read = this.readLocalRegion(layer, region)
+    const rctx = requireContext(read.canvas)
+    const rect = floodFill(rctx, read.w, read.h, rx - read.x, ry - read.y, color, tolerance)
+    if (!rect) return null
+
+    const fillRect: Rect = {
+      x: read.x + rect.x,
+      y: read.y + rect.y,
+      w: rect.w,
+      h: rect.h,
+    }
+    const snapshot = new ChunkSnapshot(layer)
+    const { cx0, cy0, cx1, cy1 } = this.chunkRangeForRect(fillRect)
+    for (let cy = cy0; cy <= cy1; cy += 1) {
+      for (let cx = cx0; cx <= cx1; cx += 1) {
+        if (this.mode === 'finite' && !this.chunkOverlapsDoc(cx, cy)) continue
+        snapshot.capture(cx, cy)
+        const chunk = this.ensureChunk(layer, cx, cy)
+        const originX = cx * CHUNK_SIZE
+        const originY = cy * CHUNK_SIZE
+        const ix0 = Math.max(fillRect.x, originX)
+        const iy0 = Math.max(fillRect.y, originY)
+        const ix1 = Math.min(fillRect.x + fillRect.w, originX + CHUNK_SIZE)
+        const iy1 = Math.min(fillRect.y + fillRect.h, originY + CHUNK_SIZE)
+        if (ix1 <= ix0 || iy1 <= iy0) continue
+        const ctx = chunk.ctx
+        ctx.save()
+        ctx.translate(-originX, -originY)
+        ctx.clearRect(ix0, iy0, ix1 - ix0, iy1 - iy0)
+        ctx.drawImage(
+          read.canvas,
+          ix0 - read.x,
+          iy0 - read.y,
+          ix1 - ix0,
+          iy1 - iy0,
+          ix0,
+          iy0,
+          ix1 - ix0,
+          iy1 - iy0
+        )
+        ctx.restore()
+      }
+    }
+    this.commitSnapshot(layer, snapshot, '塗りつぶし')
+    return fillRect
+  }
+
+  sampleColor(worldX: number, worldY: number): { r: number; g: number; b: number; a: number } {
+    const canvas = createCanvas(1, 1)
+    const ctx = requireContext(canvas)
+    if (this.background === 'white') {
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, 1, 1)
+    }
+    const px = Math.floor(worldX)
+    const py = Math.floor(worldY)
+    for (const layer of this.layers) {
+      if (!layer.visible || layer.opacity <= 0) continue
+      const lx = px - layer.offsetX
+      const ly = py - layer.offsetY
+      const cx = Math.floor(lx / CHUNK_SIZE)
+      const cy = Math.floor(ly / CHUNK_SIZE)
+      const chunk = layer.chunks.get(chunkKey(cx, cy))
+      if (!chunk) continue
+      ctx.save()
+      ctx.globalAlpha = layer.opacity
+      ctx.globalCompositeOperation = layer.blend
+      ctx.drawImage(
+        chunk.canvas,
+        lx - cx * CHUNK_SIZE,
+        ly - cy * CHUNK_SIZE,
+        1,
+        1,
+        0,
+        0,
+        1,
+        1
+      )
+      ctx.restore()
+    }
+    const data = ctx.getImageData(0, 0, 1, 1).data
+    return { r: data[0], g: data[1], b: data[2], a: data[3] }
   }
 
   createPatch(layer: Layer, rect: Rect): LayerPatch | null {
-    const clamped = clampRect(rect, this.width, this.height)
-    if (!clamped) return null
     const index = this.layers.indexOf(layer)
     if (index < 0) return null
-    const temp = createCanvas(clamped.w, clamped.h)
-    const tctx = requireContext(temp)
-    tctx.drawImage(
-      layer.canvas,
-      clamped.x,
-      clamped.y,
-      clamped.w,
-      clamped.h,
-      0,
-      0,
-      clamped.w,
-      clamped.h
-    )
-    return { layerIndex: index, x: clamped.x, y: clamped.y, data: temp.toDataURL('image/png') }
+    let clamped: Rect | null = this.clampLocalRect(rect)
+    if (this.mode === 'infinite') {
+      if (!clamped || clamped.w <= 0 || clamped.h <= 0) return null
+      const MAX_DIM = 2048
+      if (clamped.w > MAX_DIM || clamped.h > MAX_DIM) return null
+    }
+    if (!clamped) return null
+    const read = this.readLocalRegion(layer, clamped)
+    return {
+      layerIndex: index,
+      x: read.x,
+      y: read.y,
+      w: read.w,
+      h: read.h,
+      data: read.canvas.toDataURL('image/png'),
+    }
   }
 
   async applyPatch(patch: LayerPatch) {
     const layer = this.layers[patch.layerIndex]
     if (!layer) return
     const image = await loadImage(patch.data)
-    layer.ctx.drawImage(image, patch.x, patch.y)
-    this.markLayerChanged(layer, { x: patch.x, y: patch.y, w: image.width, h: image.height })
+    const w = patch.w || image.width
+    const h = patch.h || image.height
+    const rect: Rect = { x: patch.x, y: patch.y, w, h }
+    const { cx0, cy0, cx1, cy1 } = this.chunkRangeForRect(rect)
+    for (let cy = cy0; cy <= cy1; cy += 1) {
+      for (let cx = cx0; cx <= cx1; cx += 1) {
+        if (this.mode === 'finite' && !this.chunkOverlapsDoc(cx, cy)) continue
+        const chunk = this.ensureChunk(layer, cx, cy)
+        const ctx = chunk.ctx
+        ctx.save()
+        ctx.translate(-cx * CHUNK_SIZE, -cy * CHUNK_SIZE)
+        ctx.clearRect(patch.x, patch.y, w, h)
+        ctx.drawImage(image, 0, 0, image.width, image.height, patch.x, patch.y, w, h)
+        ctx.restore()
+      }
+    }
+    this.touch(layer)
   }
 
   serialize(): string {
-    const payload: SerializedDocument = {
-      app: 'VersePaint',
-      version: 1,
-      mode: this.mode,
-      width: this.width,
-      height: this.height,
-      background: this.background,
-      activeId: this.activeId,
-      layers: this.layers.map((layer) => ({
+    const layers: SerializedLayer[] = this.layers.map((layer) => {
+      const localBounds = this.layerLocalBounds(layer)
+      const base: Omit<SerializedLayer, 'data'> = {
         id: layer.id,
         name: layer.name,
         visible: layer.visible,
@@ -539,16 +860,103 @@ export class PaintDocument {
         blend: layer.blend,
         offsetX: layer.offsetX,
         offsetY: layer.offsetY,
-        data: layer.canvas.toDataURL('image/png'),
-      })),
+      }
+      if (this.mode === 'finite') {
+        const canvas = createCanvas(this.width, this.height)
+        const ctx = requireContext(canvas)
+        for (const chunk of layer.chunks.values()) {
+          ctx.drawImage(chunk.canvas, chunk.cx * CHUNK_SIZE, chunk.cy * CHUNK_SIZE)
+        }
+        return {
+          ...base,
+          x: 0,
+          y: 0,
+          w: this.width,
+          h: this.height,
+          data: canvas.toDataURL('image/png'),
+        }
+      }
+      if (!localBounds) {
+        return { ...base, data: '' }
+      }
+      const canvas = createCanvas(localBounds.w, localBounds.h)
+      const ctx = requireContext(canvas)
+      for (const chunk of layer.chunks.values()) {
+        ctx.drawImage(
+          chunk.canvas,
+          chunk.cx * CHUNK_SIZE - localBounds.x,
+          chunk.cy * CHUNK_SIZE - localBounds.y
+        )
+      }
+      return {
+        ...base,
+        x: localBounds.x,
+        y: localBounds.y,
+        w: localBounds.w,
+        h: localBounds.h,
+        data: canvas.toDataURL('image/png'),
+      }
+    })
+    const payload: SerializedDocument = {
+      app: 'VersePaint',
+      version: 2,
+      mode: this.mode,
+      width: this.width,
+      height: this.height,
+      background: this.background,
+      activeId: this.activeId,
+      layers,
     }
     return JSON.stringify(payload)
   }
 
   async exportPNG(): Promise<Blob> {
-    this.recompose()
+    let outW: number
+    let outH: number
+    let bbox: Rect | null = null
+    if (this.mode === 'finite') {
+      outW = this.width
+      outH = this.height
+      bbox = { x: 0, y: 0, w: outW, h: outH }
+    } else {
+      bbox = this.contentWorldBounds()
+      if (!bbox) {
+        outW = 1
+        outH = 1
+      } else {
+        const MAX_DIM = 8192
+        const factor = Math.min(1, MAX_DIM / Math.max(bbox.w, bbox.h))
+        outW = Math.max(1, Math.ceil(bbox.w * factor))
+        outH = Math.max(1, Math.ceil(bbox.h * factor))
+      }
+    }
+    const canvas = createCanvas(outW, outH)
+    const ctx = requireContext(canvas)
+    if (bbox) {
+      const scale = outW / bbox.w
+      ctx.save()
+      ctx.scale(scale, scale)
+      ctx.translate(-bbox.x, -bbox.y)
+      if (this.background === 'white') {
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(bbox.x, bbox.y, bbox.w, bbox.h)
+      }
+      for (const layer of this.layers) {
+        if (!layer.visible || layer.opacity <= 0) continue
+        ctx.globalAlpha = layer.opacity
+        ctx.globalCompositeOperation = layer.blend
+        for (const chunk of layer.chunks.values()) {
+          ctx.drawImage(
+            chunk.canvas,
+            chunk.cx * CHUNK_SIZE + layer.offsetX,
+            chunk.cy * CHUNK_SIZE + layer.offsetY
+          )
+        }
+      }
+      ctx.restore()
+    }
     return new Promise((resolve, reject) => {
-      this.composite.toBlob((blob) => {
+      canvas.toBlob((blob) => {
         if (blob) resolve(blob)
         else reject(new Error('PNG の生成に失敗しました'))
       }, 'image/png')
@@ -570,7 +978,7 @@ export class PaintDocument {
     doc.layers = []
     let activeLayer: Layer | null = null
     for (const entry of data.layers as SerializedLayer[]) {
-      const layer = makeLayer(entry.name || 'レイヤー', doc.width, doc.height)
+      const layer = makeLayer(entry.name || 'レイヤー')
       layer.visible = entry.visible !== false
       layer.opacity =
         typeof entry.opacity === 'number' ? Math.max(0, Math.min(1, entry.opacity)) : 1
@@ -580,7 +988,54 @@ export class PaintDocument {
       if (entry.data) {
         try {
           const image = await loadImage(entry.data)
-          layer.ctx.drawImage(image, 0, 0)
+          const baseX = typeof entry.x === 'number' ? entry.x : 0
+          const baseY = typeof entry.y === 'number' ? entry.y : 0
+          const imageW = image.width
+          const imageH = image.height
+          const finite = doc.mode === 'finite'
+          const cx0 = Math.floor(baseX / CHUNK_SIZE)
+          const cy0 = Math.floor(baseY / CHUNK_SIZE)
+          const cx1 = Math.floor((baseX + imageW - 1) / CHUNK_SIZE)
+          const cy1 = Math.floor((baseY + imageH - 1) / CHUNK_SIZE)
+          for (let cy = cy0; cy <= cy1; cy += 1) {
+            for (let cx = cx0; cx <= cx1; cx += 1) {
+              const originX = cx * CHUNK_SIZE
+              const originY = cy * CHUNK_SIZE
+              let ix0 = Math.max(originX, baseX)
+              let iy0 = Math.max(originY, baseY)
+              let ix1 = Math.min(originX + CHUNK_SIZE, baseX + imageW)
+              let iy1 = Math.min(originY + CHUNK_SIZE, baseY + imageH)
+              if (finite) {
+                ix0 = Math.max(ix0, 0)
+                iy0 = Math.max(iy0, 0)
+                ix1 = Math.min(ix1, doc.width)
+                iy1 = Math.min(iy1, doc.height)
+              }
+              if (ix1 <= ix0 || iy1 <= iy0) continue
+              const chunk = makeChunk(cx, cy)
+              const ctx = chunk.ctx
+              ctx.drawImage(
+                image,
+                ix0 - baseX,
+                iy0 - baseY,
+                ix1 - ix0,
+                iy1 - iy0,
+                ix0 - originX,
+                iy0 - originY,
+                ix1 - ix0,
+                iy1 - iy0
+              )
+              const pixels = ctx.getImageData(ix0 - originX, iy0 - originY, ix1 - ix0, iy1 - iy0).data
+              let hasContent = false
+              for (let i = 3; i < pixels.length; i += 4) {
+                if (pixels[i] !== 0) {
+                  hasContent = true
+                  break
+                }
+              }
+              if (hasContent) layer.chunks.set(chunkKey(cx, cy), chunk)
+            }
+          }
         } catch {
           // keep the layer empty when its image data is broken
         }
@@ -589,14 +1044,13 @@ export class PaintDocument {
       if (entry.id && entry.id === data.activeId) activeLayer = layer
     }
     if (doc.layers.length === 0) {
-      const layer = makeLayer('レイヤー 1', doc.width, doc.height)
-      doc.layers.push(layer)
+      doc.layers.push(makeLayer('レイヤー 1'))
     }
     doc.activeId = activeLayer
       ? activeLayer.id
       : doc.layers[doc.layers.length - 1].id
     doc.history.clear()
-    doc.markDirty()
+    doc.touch()
     return doc
   }
 }

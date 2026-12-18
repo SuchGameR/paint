@@ -82,7 +82,7 @@ watch(
         </label>
         <p v-if="errorText" class="error">{{ errorText }}</p>
         <button class="primary" @click="connect">接続</button>
-        <p class="note">同じブラウザで開いたタブ同士がルーム名でつながります。描画とチャットが同期されます。</p>
+        <p class="note">同じルーム名で接続したブラウザ同士が P2P（WebRTC）でつながります。別の PC やタブとも描画・チャットをリアルタイム同期できます（インターネット接続が必要）。</p>
       </div>
     </template>
 

@@ -11,6 +11,11 @@ const emit = defineEmits<{
 
 const groups: { id: ToolId; label: string; key: string }[][] = [
   [
+    { id: 'select', label: '選択', key: 'M' },
+    { id: 'shape', label: '図形', key: 'U' },
+    { id: 'text', label: 'テキスト', key: 'T' },
+  ],
+  [
     { id: 'brush', label: 'ブラシ', key: 'B' },
     { id: 'eraser', label: '消しゴム', key: 'E' },
     { id: 'bucket', label: '塗りつぶし', key: 'G' },
@@ -35,7 +40,18 @@ const groups: { id: ToolId; label: string; key: string }[][] = [
         :title="`${t.label} (${t.key})`"
         @click="emit('set-tool', t.id)"
       >
-        <svg v-if="t.id === 'brush'" viewBox="0 0 24 24">
+        <svg v-if="t.id === 'select'" viewBox="0 0 24 24">
+          <path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16" />
+          <path d="M9 9h6v6H9z" stroke-dasharray="2 2" />
+        </svg>
+        <svg v-else-if="t.id === 'shape'" viewBox="0 0 24 24">
+          <rect x="3.5" y="4" width="9" height="9" rx="1.2" />
+          <circle cx="15.5" cy="15.5" r="5" />
+        </svg>
+        <svg v-else-if="t.id === 'text'" viewBox="0 0 24 24">
+          <path d="M5 5.5h14M12 5.5V19M8.5 19h7" />
+        </svg>
+        <svg v-else-if="t.id === 'brush'" viewBox="0 0 24 24">
           <path d="M15.5 4.5 19.5 8.5 9.5 18.5 5 19l.5-4.5 10-10Z" />
           <path d="M13.5 6.5l4 4" />
         </svg>
@@ -80,12 +96,14 @@ const groups: { id: ToolId; label: string; key: string }[][] = [
   padding: 8px 0;
   gap: 5px;
   flex-shrink: 0;
+  overflow-y: auto;
 }
 .divider {
   width: 26px;
   height: 1px;
   background: #262626;
-  margin: 4px 0;
+  margin: 2px 0;
+  flex-shrink: 0;
 }
 .tool-btn {
   width: 38px;
@@ -98,6 +116,7 @@ const groups: { id: ToolId; label: string; key: string }[][] = [
   align-items: center;
   justify-content: center;
   padding: 0;
+  flex-shrink: 0;
   transition: background 0.12s, color 0.12s;
 }
 .tool-btn svg {

@@ -1,4 +1,4 @@
-import type { Rect } from './types'
+import type { Point, Rect } from './types'
 
 export function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value))
@@ -45,6 +45,50 @@ export function clampRect(rect: Rect, width: number, height: number): Rect | nul
   const bottom = Math.min(height, Math.ceil(rect.y + rect.h))
   if (right <= x || bottom <= y) return null
   return { x, y, w: right - x, h: bottom - y }
+}
+
+export function unionRect(a: Rect, b: Rect): Rect {
+  const x = Math.min(a.x, b.x)
+  const y = Math.min(a.y, b.y)
+  const right = Math.max(a.x + a.w, b.x + b.w)
+  const bottom = Math.max(a.y + a.h, b.y + b.h)
+  return { x, y, w: right - x, h: bottom - y }
+}
+
+export function normalizeRect(x0: number, y0: number, x1: number, y1: number): Rect {
+  const x = Math.min(x0, x1)
+  const y = Math.min(y0, y1)
+  return { x, y, w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) }
+}
+
+export function polygonBounds(points: Point[]): Rect | null {
+  if (points.length === 0) return null
+  let minX = points[0].x
+  let minY = points[0].y
+  let maxX = points[0].x
+  let maxY = points[0].y
+  for (let i = 1; i < points.length; i += 1) {
+    const p = points[i]
+    if (p.x < minX) minX = p.x
+    if (p.y < minY) minY = p.y
+    if (p.x > maxX) maxX = p.x
+    if (p.y > maxY) maxY = p.y
+  }
+  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY }
+}
+
+export function pointInPolygon(x: number, y: number, points: Point[]): boolean {
+  let inside = false
+  for (let i = 0, j = points.length - 1; i < points.length; j = i, i += 1) {
+    const xi = points[i].x
+    const yi = points[i].y
+    const xj = points[j].x
+    const yj = points[j].y
+    const intersect =
+      yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi
+    if (intersect) inside = !inside
+  }
+  return inside
 }
 
 export function hexToRgb(hex: string): { r: number; g: number; b: number } {

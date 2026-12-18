@@ -14,6 +14,8 @@ import type {
   Point,
   RemoteCursor,
   RemoteStroke,
+  SelectionMode,
+  ShapeKind,
   ToolId,
 } from '../art/types'
 
@@ -35,7 +37,11 @@ const opacity = ref(1)
 const flow = ref(0.85)
 const spacing = ref(0.08)
 const stabilizer = ref(0.4)
+const selectionMode = ref<SelectionMode>('free')
+const shapeKind = ref<ShapeKind>('line')
+const fillTolerance = ref(32)
 const zoom = ref(1)
+const rotation = ref(0)
 const pointer = ref<Point | null>(null)
 
 const layersVisible = ref(true)
@@ -53,6 +59,9 @@ let snapshotTimer = 0
 
 const toolLabel = computed(() => {
   const labels: Record<ToolId, string> = {
+    select: '選択',
+    shape: '図形',
+    text: 'テキスト',
     brush: 'ブラシ',
     eraser: '消しゴム',
     bucket: '塗りつぶし',
@@ -117,6 +126,10 @@ function onCanvasChanged() {
   version.value += 1
 }
 
+function onSnapshotNeeded() {
+  broadcastSnapshotNow()
+}
+
 function broadcastSnapshotNow() {
   if (!collab.active) return
   if (snapshotTimer) {
@@ -162,35 +175,42 @@ function onLayerOffset(index: number, x: number, y: number) {
   if (collab.active) collab.sendLayerOffset(index, x, y)
 }
 
+function cancelCanvasSelection() {
+  canvasRef.value?.cancelSelection()
+}
+
 function undo() {
+  cancelCanvasSelection()
   if (doc.value.history.undo()) {
-    doc.value.markDirty()
     refresh()
     broadcastSnapshotNow()
   }
 }
 
 function redo() {
+  cancelCanvasSelection()
   if (doc.value.history.redo()) {
-    doc.value.markDirty()
     refresh()
     broadcastSnapshotNow()
   }
 }
 
 function addLayer() {
+  cancelCanvasSelection()
   doc.value.addLayer()
   refresh()
   broadcastSnapshotNow()
 }
 
 function duplicateLayer() {
+  cancelCanvasSelection()
   doc.value.duplicateLayer()
   refresh()
   broadcastSnapshotNow()
 }
 
 function removeLayer() {
+  cancelCanvasSelection()
   if (doc.value.deleteLayer()) {
     refresh()
     broadcastSnapshotNow()
@@ -198,6 +218,7 @@ function removeLayer() {
 }
 
 function mergeLayer() {
+  cancelCanvasSelection()
   if (doc.value.mergeDown()) {
     refresh()
     broadcastSnapshotNow()
@@ -205,6 +226,7 @@ function mergeLayer() {
 }
 
 function reorderLayer(id: string, direction: 'up' | 'down') {
+  cancelCanvasSelection()
   if (doc.value.reorderLayer(id, direction === 'up' ? 1 : -1)) {
     refresh()
     broadcastSnapshotNow()
@@ -212,6 +234,7 @@ function reorderLayer(id: string, direction: 'up' | 'down') {
 }
 
 function selectLayer(id: string) {
+  cancelCanvasSelection()
   doc.value.selectLayer(id)
   refresh()
 }
@@ -241,9 +264,50 @@ function setLayerBlend(id: string, value: BlendMode) {
 }
 
 function clearActiveLayer() {
+  cancelCanvasSelection()
   doc.value.clearLayer()
   refresh()
   broadcastSnapshotNow()
+}
+
+function selectAll() {
+  canvasRef.value?.selectAll()
+}
+
+function deselect() {
+  canvasRef.value?.deselect()
+}
+
+function deleteSelection() {
+  canvasRef.value?.deleteSelection()
+}
+
+function copySelection() {
+  canvasRef.value?.copySelection()
+}
+
+function cutSelection() {
+  canvasRef.value?.cutSelection()
+}
+
+function pasteSelection() {
+  canvasRef.value?.pasteClipboard()
+}
+
+function rotateSelection(deg: number) {
+  canvasRef.value?.rotateSelection(deg)
+}
+
+function flipSelection(axis: 'horizontal' | 'vertical') {
+  canvasRef.value?.flipSelection(axis)
+}
+
+function rotateView(deg: number) {
+  canvasRef.value?.rotateBy(deg)
+}
+
+function resetViewRotation() {
+  canvasRef.value?.resetRotation()
 }
 
 function setZoom(value: number) {
@@ -441,6 +505,48 @@ function onMenuCommand(id: string) {
     case 'duplicate-layer':
       duplicateLayer()
       break
+    case 'cut-selection':
+      cutSelection()
+      break
+    case 'copy-selection':
+      copySelection()
+      break
+    case 'paste-selection':
+      pasteSelection()
+      break
+    case 'delete-selection':
+      deleteSelection()
+      break
+    case 'select-all':
+      selectAll()
+      break
+    case 'deselect':
+      deselect()
+      break
+    case 'rotate-selection-cw':
+      rotateSelection(90)
+      break
+    case 'rotate-selection-ccw':
+      rotateSelection(-90)
+      break
+    case 'rotate-selection-180':
+      rotateSelection(180)
+      break
+    case 'flip-selection-h':
+      flipSelection('horizontal')
+      break
+    case 'flip-selection-v':
+      flipSelection('vertical')
+      break
+    case 'rotate-view-cw':
+      rotateView(15)
+      break
+    case 'rotate-view-ccw':
+      rotateView(-15)
+      break
+    case 'rotate-view-reset':
+      resetViewRotation()
+      break
     case 'zoom-in':
       zoomIn()
       break
@@ -502,7 +608,7 @@ function onKeyDown(e: KeyboardEvent) {
 
   if (e.altKey && (e.code === 'Digit0' || e.key === '0')) {
     e.preventDefault()
-    fitView()
+    resetViewRotation()
     return
   }
 
@@ -519,6 +625,31 @@ function onKeyDown(e: KeyboardEvent) {
     if (key === 'y') {
       e.preventDefault()
       redo()
+      return
+    }
+    if (key === 'a') {
+      e.preventDefault()
+      selectAll()
+      return
+    }
+    if (key === 'd') {
+      e.preventDefault()
+      deselect()
+      return
+    }
+    if (key === 'c') {
+      e.preventDefault()
+      copySelection()
+      return
+    }
+    if (key === 'x') {
+      e.preventDefault()
+      cutSelection()
+      return
+    }
+    if (key === 'v') {
+      e.preventDefault()
+      pasteSelection()
       return
     }
     if (key === 's') {
@@ -561,6 +692,16 @@ function onKeyDown(e: KeyboardEvent) {
   }
 
   switch (e.key.toLowerCase()) {
+    case 'm':
+    case 's':
+      setTool('select')
+      break
+    case 'u':
+      setTool('shape')
+      break
+    case 't':
+      setTool('text')
+      break
     case 'b':
     case 'p':
       setTool('brush')
@@ -603,6 +744,10 @@ function onKeyDown(e: KeyboardEvent) {
       break
     case 'x':
       clearActiveLayer()
+      break
+    case 'delete':
+    case 'backspace':
+      if (tool.value === 'select') deleteSelection()
       break
     default:
       return
@@ -677,6 +822,17 @@ onUnmounted(() => {
         <button class="tb-text" title="プロジェクトを保存 (Ctrl+S)" @click="saveProject">保存</button>
         <button class="tb-text" title="PNG 書き出し (Ctrl+Shift+E)" @click="exportPNG">書き出し</button>
         <span class="tb-sep"></span>
+        <div class="zoom-control" title="表示の回転">
+          <button class="tb-btn small" title="左に 15° 回転" @click="rotateView(-15)">⟲</button>
+          <button
+            class="zoom-value rotate-value"
+            :title="Math.abs(rotation) > 0.01 ? 'クリックで回転をリセット (Alt+0)' : 'Alt+ホイールで回転'"
+            @click="resetViewRotation"
+          >
+            {{ Math.round(rotation) }}°
+          </button>
+          <button class="tb-btn small" title="右に 15° 回転" @click="rotateView(15)">⟳</button>
+        </div>
         <div class="zoom-control">
           <button class="tb-btn small" title="縮小 (-)" @click="zoomOut">−</button>
           <button class="zoom-value" title="全体表示 (0)" @click="fitView">
@@ -697,8 +853,15 @@ onUnmounted(() => {
         v-model:flow="flow"
         v-model:spacing="spacing"
         v-model:stabilizer="stabilizer"
+        :tool="tool"
+        :selection-mode="selectionMode"
+        :shape-kind="shapeKind"
+        :fill-tolerance="fillTolerance"
         :layers="layers"
         :active-id="activeId"
+        @update:selection-mode="selectionMode = $event"
+        @update:shape-kind="shapeKind = $event"
+        @update:fill-tolerance="fillTolerance = $event"
         @select="selectLayer"
         @add="addLayer"
         @duplicate="duplicateLayer"
@@ -723,13 +886,18 @@ onUnmounted(() => {
           :flow="flow"
           :spacing="spacing"
           :stabilizer="stabilizer"
+          :selection-mode="selectionMode"
+          :shape-kind="shapeKind"
+          :fill-tolerance="fillTolerance"
           :remote-cursors="remoteCursors"
           @update:zoom="setZoom"
+          @update:rotation="rotation = $event"
           @cursor-pos="onCursorPos"
           @picked-color="onPickedColor"
           @stroke-segment="onStrokeSegment"
           @layer-patch="onLayerPatch"
           @layer-offset="onLayerOffset"
+          @snapshot-needed="onSnapshotNeeded"
           @changed="onCanvasChanged"
         />
       </div>
@@ -747,7 +915,7 @@ onUnmounted(() => {
       <span>{{ layers.length }} レイヤー</span>
       <span class="grow"></span>
       <span class="shortcut">
-        B ブラシ · E 消しゴム · G 塗り · Space 移動 · [ ] サイズ · ? ヘルプ
+        M 選択 · U 図形 · T テキスト · B ブラシ · E 消しゴム · Alt+ホイール回転 · ? ヘルプ
       </span>
     </footer>
 
@@ -775,26 +943,30 @@ onUnmounted(() => {
           <div>
             <h3>ツール</h3>
             <dl>
+              <dt><kbd>M</kbd> / <kbd>S</kbd></dt><dd>選択・変形</dd>
+              <dt><kbd>U</kbd></dt><dd>図形</dd>
+              <dt><kbd>T</kbd></dt><dd>テキスト</dd>
               <dt><kbd>B</kbd> / <kbd>P</kbd></dt><dd>ブラシ</dd>
               <dt><kbd>E</kbd></dt><dd>消しゴム</dd>
               <dt><kbd>G</kbd> / <kbd>F</kbd></dt><dd>塗りつぶし</dd>
               <dt><kbd>I</kbd></dt><dd>スポイト</dd>
               <dt><kbd>V</kbd></dt><dd>移動</dd>
-              <dt><kbd>H</kbd></dt><dd>手のひら</dd>
-              <dt><kbd>Space</kbd> + ドラッグ</dt><dd>一時的に移動</dd>
+              <dt><kbd>H</kbd> / <kbd>Space</kbd>+ドラッグ</dt><dd>手のひら</dd>
             </dl>
           </div>
           <div>
-            <h3>編集</h3>
+            <h3>編集・選択</h3>
             <dl>
               <dt><kbd>Ctrl</kbd>+<kbd>Z</kbd></dt><dd>元に戻す</dd>
-              <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd></dt><dd>やり直す</dd>
-              <dt><kbd>Ctrl</kbd>+<kbd>J</kbd></dt><dd>レイヤーを複製</dd>
-              <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd></dt><dd>レイヤーを追加</dd>
-              <dt><kbd>X</kbd></dt><dd>レイヤーをクリア</dd>
-              <dt>方向キー</dt><dd>レイヤーを移動（Shift で 10px）</dd>
-              <dt><kbd>Ctrl</kbd>+<kbd>O</kbd> / <kbd>S</kbd></dt><dd>開く / 保存</dd>
-              <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd></dt><dd>PNG 書き出し</dd>
+              <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd></dt><dd>やり直す</dd>
+              <dt><kbd>Ctrl</kbd>+<kbd>A</kbd> / <kbd>D</kbd></dt><dd>すべて選択 / 選択解除</dd>
+              <dt><kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd></dt><dd>コピー / 切り取り / 貼り付け</dd>
+              <dt><kbd>Delete</kbd></dt><dd>選択範囲を削除</dd>
+              <dt><kbd>Enter</kbd> / <kbd>Esc</kbd></dt><dd>変形を確定 / キャンセル</dd>
+              <dt><kbd>Shift</kbd>+ドラッグ</dt><dd>移動・回転・拡縮の補正</dd>
+              <dt><kbd>Ctrl</kbd>+<kbd>J</kbd> / <kbd>Shift</kbd>+<kbd>N</kbd></dt><dd>レイヤー複製 / 追加</dd>
+              <dt><kbd>X</kbd> / 方向キー</dt><dd>レイヤークリア / 移動</dd>
+              <dt><kbd>Ctrl</kbd>+<kbd>O</kbd> / <kbd>S</kbd> / <kbd>Shift</kbd>+<kbd>E</kbd></dt><dd>開く / 保存 / PNG 書き出し</dd>
             </dl>
           </div>
           <div>
@@ -802,9 +974,9 @@ onUnmounted(() => {
             <dl>
               <dt><kbd>[</kbd> / <kbd>]</kbd></dt><dd>ブラシサイズ</dd>
               <dt>ホイール</dt><dd>ズーム</dd>
-              <dt><kbd>+</kbd> / <kbd>-</kbd></dt><dd>ズームイン / アウト</dd>
-              <dt><kbd>0</kbd> / <kbd>Alt</kbd>+<kbd>0</kbd></dt><dd>全体表示</dd>
-              <dt><kbd>1</kbd></dt><dd>100% 表示</dd>
+              <dt><kbd>Alt</kbd>+ホイール</dt><dd>表示を回転（Shift で 15°）</dd>
+              <dt><kbd>Alt</kbd>+<kbd>0</kbd></dt><dd>表示の回転をリセット</dd>
+              <dt><kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd> / <kbd>1</kbd></dt><dd>ズーム / 全体表示 / 100%</dd>
               <dt><kbd>?</kbd></dt><dd>このヘルプ</dd>
             </dl>
           </div>
@@ -980,6 +1152,9 @@ onUnmounted(() => {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   border-radius: 3px;
+}
+.rotate-value {
+  width: 42px;
 }
 .zoom-value:hover {
   background: #262626;
