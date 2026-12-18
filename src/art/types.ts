@@ -38,8 +38,27 @@ export type ToolId =
   | 'eyedropper'
   | 'shape'
   | 'text'
+  | 'pen'
+  | 'gradient'
   | 'move'
   | 'hand'
+
+export const TOOL_LABELS: Record<ToolId, string> = {
+  select: '選択',
+  brush: 'ブラシ',
+  eraser: '消しゴム',
+  bucket: '塗りつぶし',
+  eyedropper: 'スポイト',
+  shape: '図形',
+  text: 'テキスト',
+  pen: 'ベジェ',
+  gradient: 'グラデーション',
+  move: '移動',
+  hand: '手のひら',
+}
+
+export type GradientType = 'linear' | 'radial'
+export type SymmetryMode = 'none' | 'horizontal' | 'vertical' | 'both'
 
 export type SelectionMode = 'free' | 'rectangle' | 'polygon'
 
@@ -49,7 +68,16 @@ export const SELECTION_MODES: { id: SelectionMode; label: string }[] = [
   { id: 'polygon', label: '多角形' },
 ]
 
-export type ShapeKind = 'line' | 'arrow' | 'rect' | 'roundrect' | 'ellipse' | 'triangle' | 'star'
+export type ShapeKind =
+  | 'line'
+  | 'arrow'
+  | 'rect'
+  | 'roundrect'
+  | 'ellipse'
+  | 'triangle'
+  | 'star'
+  | 'diamond'
+  | 'pentagon'
 
 export const SHAPE_KINDS: { id: ShapeKind; label: string }[] = [
   { id: 'line', label: '直線' },
@@ -59,7 +87,33 @@ export const SHAPE_KINDS: { id: ShapeKind; label: string }[] = [
   { id: 'ellipse', label: '楕円' },
   { id: 'triangle', label: '三角形' },
   { id: 'star', label: '星形' },
+  { id: 'diamond', label: 'ひし形' },
+  { id: 'pentagon', label: '五角形' },
 ]
+
+export type VectorKind = ShapeKind | 'path' | 'text'
+
+export interface VectorObject {
+  id: string
+  kind: VectorKind
+  x: number
+  y: number
+  w: number
+  h: number
+  rotation: number
+  flipX: boolean
+  flipY: boolean
+  stroke: string
+  fill: string | null
+  strokeWidth: number
+  opacity: number
+  closed?: boolean
+  points?: Point[]
+  text?: string
+  fontSize?: number
+}
+
+export type LayerKind = 'raster' | 'vector'
 
 export interface Chunk {
   cx: number
@@ -71,10 +125,13 @@ export interface Chunk {
 export interface Layer {
   id: string
   name: string
+  kind: LayerKind
   visible: boolean
+  locked: boolean
   opacity: number
   blend: BlendMode
   chunks: Map<string, Chunk>
+  vectors: VectorObject[]
   offsetX: number
   offsetY: number
 }
@@ -82,7 +139,9 @@ export interface Layer {
 export interface LayerInfo {
   id: string
   name: string
+  kind: LayerKind
   visible: boolean
+  locked: boolean
   opacity: number
   blend: BlendMode
   thumb: string
@@ -121,6 +180,33 @@ export interface RemoteCursor {
   color: string
   x: number
   y: number
+  tool: ToolId
+  size: number
+}
+
+export interface RemoteView {
+  id: string
+  name: string
+  color: string
+  points: Point[]
+}
+
+export interface AppPreferences {
+  showRemoteViews: boolean
+  showRemoteCursorInfo: boolean
+  gridVisible: boolean
+  gridSize: number
+  gridSnap: boolean
+  quickSwap: boolean
+}
+
+export const DEFAULT_PREFERENCES: AppPreferences = {
+  showRemoteViews: true,
+  showRemoteCursorInfo: true,
+  gridVisible: false,
+  gridSize: 64,
+  gridSnap: false,
+  quickSwap: true,
 }
 
 export interface LayerPatch {

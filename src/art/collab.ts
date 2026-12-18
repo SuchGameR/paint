@@ -1,5 +1,11 @@
 import { joinRoom, selfId as libSelfId } from 'trystero'
-import type { LayerPatch, RemoteCursor, RemoteStroke } from './types'
+import type {
+  LayerPatch,
+  Point,
+  RemoteCursor,
+  RemoteStroke,
+  ToolId,
+} from './types'
 
 export interface CollabPeer {
   id: string
@@ -25,6 +31,8 @@ export interface CollabHandlers {
   onLayerOffset: (index: number, x: number, y: number) => void
   onSnapshot: (json: string) => void
   onCursor: (cursor: RemoteCursor) => void
+  onView: (peerId: string, view: Point[] | null) => void
+  onTyping: (peerId: string, typing: boolean) => void
   onPeerLeft: (id: string) => void
   onStatus: (connected: boolean) => void
 }
@@ -52,7 +60,7 @@ function colorFor(id: string) {
 }
 
 interface WireMessage {
-  type: 'hello' | 'snapshot' | 'stroke' | 'patch' | 'offset' | 'chat' | 'cursor'
+  type: 'hello' | 'snapshot' | 'stroke' | 'patch' | 'offset' | 'chat' | 'cursor' | 'view' | 'typing'
   name?: string
   color?: string
   text?: string
@@ -63,6 +71,11 @@ interface WireMessage {
   x?: number
   y?: number
   index?: number
+  tool?: ToolId
+  toolLabel?: string
+  size?: number
+  view?: Point[] | null
+  typing?: boolean
 }
 
 interface PeerState {
@@ -87,7 +100,10 @@ export class CollabSession {
   private handlers: CollabHandlers | null = null
   private peers = new Map<string, PeerState>()
   private lastCursorSent = 0
+  private lastCursorKey = ''
   private roomNameValue = ''
+  private roomIdValue = ''
+  private typingValue = false
   private connecting = false
 
   get active() {
@@ -98,20 +114,26 @@ export class CollabSession {
     return this.roomNameValue
   }
 
-  connect(room: string, name: string, handlers: CollabHandlers) {
+  get roomId() {
+    return this.roomIdValue
+  }
+
+  connect(room: string, name: string, handlers: CollabHandlers, roomLabel?: string) {
     this.leave()
     const trimmedRoom = room.trim()
     if (!trimmedRoom) {
-      throw new Error('ルーム名を入力してください')
+      throw new Error('ルームIDを入力してください')
     }
-    this.roomNameValue = trimmedRoom
+    const label = (roomLabel || '').trim() || trimmedRoom
+    this.roomIdValue = trimmedRoom
+    this.roomNameValue = label
     this.selfName = name.trim() || 'ゲスト'
     this.selfColor = colorFor(this.selfId)
     this.handlers = handlers
     this.connecting = true
 
     try {
-      const joined = joinRoom({ appId: APP_ID }, trimmedRoom)
+      const joined = joinRoom({ appId: APP_ID }, `room-${trimmedRoom}`)
       this.room = joined
       const [send, receive] = joined.makeAction<string>(ACTION_NAME)
       this.sendMsg = (data, targetPeers) => send(data, targetPeers ?? null)
@@ -141,6 +163,8 @@ export class CollabSession {
       joined.onPeerLeave((peerId) => {
         this.peers.delete(peerId)
         this.handlers?.onPeerLeft(peerId)
+        this.handlers?.onView(peerId, null)
+        this.handlers?.onTyping(peerId, false)
         this.emitPeers()
       })
     } catch (err) {
@@ -148,6 +172,7 @@ export class CollabSession {
       this.sendMsg = null
       this.handlers = null
       this.roomNameValue = ''
+      this.roomIdValue = ''
       this.connecting = false
       throw err
     }
@@ -166,6 +191,8 @@ export class CollabSession {
     this.handlers = null
     this.peers.clear()
     this.roomNameValue = ''
+    this.roomIdValue = ''
+    this.typingValue = false
     this.connecting = false
     if (room) {
       try {
@@ -265,8 +292,22 @@ export class CollabSession {
             color: state?.color || colorFor(peerId),
             x: message.x,
             y: message.y,
+            tool: message.tool || 'brush',
+            size: typeof message.size === 'number' ? message.size : 8,
           })
         }
+        break
+      }
+      case 'view': {
+        if (Array.isArray(message.view) && message.view.length === 4) {
+          handlers.onView(peerId, message.view)
+        } else {
+          handlers.onView(peerId, null)
+        }
+        break
+      }
+      case 'typing': {
+        handlers.onTyping(peerId, Boolean(message.typing))
         break
       }
       default:
@@ -323,15 +364,52 @@ export class CollabSession {
     }
   }
 
-  sendCursor(x: number, y: number) {
+  sendCursor(x: number, y: number, tool: ToolId = 'brush', size = 8, toolLabel = '') {
     if (!this.active) return
     const now = performance.now()
-    if (now - this.lastCursorSent < 70) return
+    const key = `${tool}:${Math.round(size)}`
+    const changed = key !== this.lastCursorKey
+    if (!changed && now - this.lastCursorSent < 70) return
     this.lastCursorSent = now
-    this.send({ type: 'cursor', x, y, name: this.selfName, color: this.selfColor })
+    this.lastCursorKey = key
+    this.send({
+      type: 'cursor',
+      x,
+      y,
+      tool,
+      toolLabel,
+      size,
+      name: this.selfName,
+      color: this.selfColor,
+    })
+  }
+
+  sendView(points: Point[] | null) {
+    if (!this.active) return
+    if (!points || points.length !== 4) {
+      this.send({ type: 'view', view: null })
+      return
+    }
+    this.send({ type: 'view', view: points, name: this.selfName, color: this.selfColor })
+  }
+
+  sendTyping(typing: boolean) {
+    if (!this.active) return
+    if (typing === this.typingValue) return
+    this.typingValue = typing
+    this.send({ type: 'typing', typing })
   }
 
   get identityReady() {
     return this.connecting || Boolean(this.room)
   }
+}
+
+export function generateRoomId() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  let out = ''
+  for (let i = 0; i < 6; i += 1) {
+    out += alphabet[Math.floor(Math.random() * alphabet.length)]
+  }
+  return out
 }

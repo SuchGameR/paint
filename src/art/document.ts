@@ -9,8 +9,11 @@ import {
   type DocumentMode,
   type Layer,
   type LayerInfo,
+  type LayerKind,
   type LayerPatch,
   type Rect,
+  type VectorKind,
+  type VectorObject,
 } from './types'
 import {
   clamp,
@@ -18,6 +21,11 @@ import {
   floodFill,
   unionRect,
 } from './util'
+import {
+  cloneVectors,
+  drawVectorLayer,
+  vectorsBounds,
+} from './vector'
 
 let layerSequence = 0
 
@@ -45,14 +53,17 @@ function makeChunk(cx: number, cy: number, source?: HTMLCanvasElement): Chunk {
   return { cx, cy, canvas, ctx }
 }
 
-function makeLayer(name: string): Layer {
+function makeLayer(name: string, kind: LayerKind = 'raster'): Layer {
   return {
     id: `layer-${++layerSequence}`,
     name,
+    kind,
     visible: true,
+    locked: false,
     opacity: 1,
     blend: 'source-over',
     chunks: new Map(),
+    vectors: [],
     offsetX: 0,
     offsetY: 0,
   }
@@ -118,11 +129,14 @@ export class ChunkSnapshot {
 interface SerializedLayer {
   id?: string
   name: string
+  kind?: LayerKind
   visible: boolean
+  locked?: boolean
   opacity: number
   blend: BlendMode
   offsetX: number
   offsetY: number
+  vectors?: VectorObject[]
   x?: number
   y?: number
   w?: number
@@ -132,7 +146,7 @@ interface SerializedLayer {
 
 export interface SerializedDocument {
   app: 'VersePaint'
-  version: 2
+  version: 2 | 3
   mode?: DocumentMode
   width: number
   height: number
@@ -148,6 +162,47 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     image.onerror = () => reject(new Error('画像を読み込めませんでした'))
     image.src = src
   })
+}
+
+const VECTOR_KINDS: VectorKind[] = [
+  'line',
+  'arrow',
+  'rect',
+  'roundrect',
+  'ellipse',
+  'triangle',
+  'star',
+  'diamond',
+  'pentagon',
+  'path',
+  'text',
+]
+
+export function normalizeVector(raw: Partial<VectorObject>): VectorObject {
+  const kind = VECTOR_KINDS.includes(raw.kind as VectorKind) ? (raw.kind as VectorKind) : 'rect'
+  const num = (value: unknown, fallback: number) =>
+    typeof value === 'number' && Number.isFinite(value) ? value : fallback
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : `vec-${Math.random().toString(36).slice(2, 9)}`,
+    kind,
+    x: num(raw.x, 0),
+    y: num(raw.y, 0),
+    w: Math.max(1, num(raw.w, 1)),
+    h: Math.max(1, num(raw.h, 1)),
+    rotation: num(raw.rotation, 0),
+    flipX: Boolean(raw.flipX),
+    flipY: Boolean(raw.flipY),
+    stroke: typeof raw.stroke === 'string' ? raw.stroke : '#171717',
+    fill: typeof raw.fill === 'string' && raw.fill ? raw.fill : null,
+    strokeWidth: Math.max(0, num(raw.strokeWidth, 2)),
+    opacity: Math.max(0, Math.min(1, num(raw.opacity, 1))),
+    closed: Boolean(raw.closed),
+    points: Array.isArray(raw.points)
+      ? raw.points.map((p) => ({ x: num(p?.x, 0), y: num(p?.y, 0) }))
+      : undefined,
+    text: typeof raw.text === 'string' ? raw.text : undefined,
+    fontSize: typeof raw.fontSize === 'number' ? raw.fontSize : undefined,
+  }
 }
 
 function chunkRect(cx: number, cy: number): Rect {
@@ -266,6 +321,8 @@ export class PaintDocument {
     for (const chunk of layer.chunks.values()) {
       bounds = unionNullable(bounds, chunkRect(chunk.cx, chunk.cy))
     }
+    const vectorRect = vectorsBounds(layer.vectors)
+    if (vectorRect) bounds = unionNullable(bounds, vectorRect)
     return bounds
   }
 
@@ -348,6 +405,14 @@ export class PaintDocument {
           CHUNK_SIZE * scale
         )
       }
+      if (layer.vectors.length > 0) {
+        ctx.save()
+        ctx.globalAlpha = layer.opacity
+        ctx.translate(dx + (layer.offsetX - baseX) * scale, dy + (layer.offsetY - baseY) * scale)
+        ctx.scale(scale, scale)
+        drawVectorLayer(ctx, layer)
+        ctx.restore()
+      }
       ctx.restore()
     }
 
@@ -363,7 +428,9 @@ export class PaintDocument {
       .map((layer) => ({
         id: layer.id,
         name: layer.name,
+        kind: layer.kind,
         visible: layer.visible,
+        locked: layer.locked,
         opacity: layer.opacity,
         blend: layer.blend,
         thumb: this.layerThumb(layer),
@@ -398,9 +465,9 @@ export class PaintDocument {
     this.touch()
   }
 
-  addLayer(): Layer {
-    const layer = makeLayer(`レイヤー ${this.layers.length + 1}`)
-    this.structural('レイヤーを追加', () => {
+  addLayer(kind: LayerKind = 'raster', name?: string): Layer {
+    const layer = makeLayer(name || `${kind === 'vector' ? 'ベクター' : 'レイヤー'} ${this.layers.length + 1}`, kind)
+    this.structural(kind === 'vector' ? 'ベクターレイヤーを追加' : 'レイヤーを追加', () => {
       const index = this.layers.findIndex((item) => item.id === this.activeId)
       const insertAt = index >= 0 ? index + 1 : this.layers.length
       this.layers.splice(insertAt, 0, layer)
@@ -412,12 +479,14 @@ export class PaintDocument {
   duplicateLayer(id = this.activeId): Layer | null {
     const source = this.layers.find((layer) => layer.id === id)
     if (!source) return null
-    const copy = makeLayer(`${source.name} のコピー`)
+    const copy = makeLayer(`${source.name} のコピー`, source.kind)
     copy.visible = source.visible
+    copy.locked = source.locked
     copy.opacity = source.opacity
     copy.blend = source.blend
     copy.offsetX = source.offsetX
     copy.offsetY = source.offsetY
+    copy.vectors = cloneVectors(source.vectors)
     for (const chunk of source.chunks.values()) {
       const cloned = makeChunk(chunk.cx, chunk.cy, chunk.canvas)
       copy.chunks.set(chunkKey(chunk.cx, chunk.cy), cloned)
@@ -477,6 +546,23 @@ export class PaintDocument {
           }
         )
       }
+      const vb = vectorsBounds(layer.vectors)
+      if (vb) {
+        const wx = vb.x + layer.offsetX
+        const wy = vb.y + layer.offsetY
+        const pad = Math.ceil((layer.vectors.reduce((m, v) => Math.max(m, v.strokeWidth), 0)) || 0) + 4
+        this.drawOnLayer(
+          merged,
+          { x: wx - pad, y: wy - pad, w: vb.w + pad * 2, h: vb.h + pad * 2 },
+          null,
+          (ctx) => {
+            ctx.globalAlpha = layer.opacity
+            ctx.globalCompositeOperation = layer.blend
+            ctx.translate(layer.offsetX, layer.offsetY)
+            drawVectorLayer(ctx, layer)
+          }
+        )
+      }
     }
     paintLayer(lower)
     paintLayer(upper)
@@ -489,11 +575,41 @@ export class PaintDocument {
 
   clearLayer(id = this.activeId) {
     const layer = this.layers.find((item) => item.id === id)
-    if (!layer || layer.chunks.size === 0) return
-    const snapshot = new ChunkSnapshot(layer)
-    snapshot.captureAll()
-    layer.chunks.clear()
-    this.commitSnapshot(layer, snapshot, 'レイヤーをクリア')
+    if (!layer) return
+    if (layer.chunks.size > 0) {
+      const snapshot = new ChunkSnapshot(layer)
+      snapshot.captureAll()
+      layer.chunks.clear()
+      this.commitSnapshot(layer, snapshot, 'レイヤーをクリア')
+    }
+    if (layer.vectors.length > 0) {
+      const before = cloneVectors(layer.vectors)
+      layer.vectors = []
+      this.commitVectors(layer, before, 'レイヤーをクリア')
+    }
+  }
+
+  commitVectors(layer: Layer, before: VectorObject[], label: string) {
+    const after = cloneVectors(layer.vectors)
+    this.history.push({
+      label,
+      undo: () => {
+        layer.vectors = cloneVectors(before)
+        this.touch(layer)
+      },
+      redo: () => {
+        layer.vectors = cloneVectors(after)
+        this.touch(layer)
+      },
+    })
+    this.touch(layer)
+  }
+
+  setLayerLocked(id: string, locked: boolean) {
+    const layer = this.layers.find((item) => item.id === id)
+    if (!layer) return
+    layer.locked = locked
+    this.touch(layer)
   }
 
   setLayerVisible(id: string, visible: boolean) {
@@ -784,22 +900,31 @@ export class PaintDocument {
       const cx = Math.floor(lx / CHUNK_SIZE)
       const cy = Math.floor(ly / CHUNK_SIZE)
       const chunk = layer.chunks.get(chunkKey(cx, cy))
-      if (!chunk) continue
-      ctx.save()
-      ctx.globalAlpha = layer.opacity
-      ctx.globalCompositeOperation = layer.blend
-      ctx.drawImage(
-        chunk.canvas,
-        lx - cx * CHUNK_SIZE,
-        ly - cy * CHUNK_SIZE,
-        1,
-        1,
-        0,
-        0,
-        1,
-        1
-      )
-      ctx.restore()
+      if (chunk) {
+        ctx.save()
+        ctx.globalAlpha = layer.opacity
+        ctx.globalCompositeOperation = layer.blend
+        ctx.drawImage(
+          chunk.canvas,
+          lx - cx * CHUNK_SIZE,
+          ly - cy * CHUNK_SIZE,
+          1,
+          1,
+          0,
+          0,
+          1,
+          1
+        )
+        ctx.restore()
+      }
+      if (layer.vectors.length > 0) {
+        ctx.save()
+        ctx.globalAlpha = layer.opacity
+        ctx.globalCompositeOperation = layer.blend
+        ctx.translate(-lx, -ly)
+        drawVectorLayer(ctx, layer)
+        ctx.restore()
+      }
     }
     const data = ctx.getImageData(0, 0, 1, 1).data
     return { r: data[0], g: data[1], b: data[2], a: data[3] }
@@ -855,17 +980,27 @@ export class PaintDocument {
       const base: Omit<SerializedLayer, 'data'> = {
         id: layer.id,
         name: layer.name,
+        kind: layer.kind,
         visible: layer.visible,
+        locked: layer.locked,
         opacity: layer.opacity,
         blend: layer.blend,
         offsetX: layer.offsetX,
         offsetY: layer.offsetY,
+        vectors: layer.vectors.length ? cloneVectors(layer.vectors) : undefined,
       }
       if (this.mode === 'finite') {
         const canvas = createCanvas(this.width, this.height)
         const ctx = requireContext(canvas)
         for (const chunk of layer.chunks.values()) {
           ctx.drawImage(chunk.canvas, chunk.cx * CHUNK_SIZE, chunk.cy * CHUNK_SIZE)
+        }
+        if (layer.vectors.length > 0) {
+          ctx.save()
+          ctx.globalAlpha = layer.opacity
+          ctx.globalCompositeOperation = layer.blend
+          drawVectorLayer(ctx, layer)
+          ctx.restore()
         }
         return {
           ...base,
@@ -879,7 +1014,7 @@ export class PaintDocument {
       if (!localBounds) {
         return { ...base, data: '' }
       }
-      const canvas = createCanvas(localBounds.w, localBounds.h)
+      const canvas = createCanvas(Math.ceil(localBounds.w), Math.ceil(localBounds.h))
       const ctx = requireContext(canvas)
       for (const chunk of layer.chunks.values()) {
         ctx.drawImage(
@@ -887,6 +1022,14 @@ export class PaintDocument {
           chunk.cx * CHUNK_SIZE - localBounds.x,
           chunk.cy * CHUNK_SIZE - localBounds.y
         )
+      }
+      if (layer.vectors.length > 0) {
+        ctx.save()
+        ctx.globalAlpha = layer.opacity
+        ctx.globalCompositeOperation = layer.blend
+        ctx.translate(-localBounds.x, -localBounds.y)
+        drawVectorLayer(ctx, layer)
+        ctx.restore()
       }
       return {
         ...base,
@@ -899,7 +1042,7 @@ export class PaintDocument {
     })
     const payload: SerializedDocument = {
       app: 'VersePaint',
-      version: 2,
+      version: 3,
       mode: this.mode,
       width: this.width,
       height: this.height,
@@ -952,6 +1095,12 @@ export class PaintDocument {
             chunk.cy * CHUNK_SIZE + layer.offsetY
           )
         }
+        if (layer.vectors.length > 0) {
+          ctx.save()
+          ctx.translate(layer.offsetX, layer.offsetY)
+          drawVectorLayer(ctx, layer)
+          ctx.restore()
+        }
       }
       ctx.restore()
     }
@@ -978,13 +1127,20 @@ export class PaintDocument {
     doc.layers = []
     let activeLayer: Layer | null = null
     for (const entry of data.layers as SerializedLayer[]) {
-      const layer = makeLayer(entry.name || 'レイヤー')
+      const kind: LayerKind = entry.kind === 'vector' ? 'vector' : 'raster'
+      const layer = makeLayer(entry.name || 'レイヤー', kind)
       layer.visible = entry.visible !== false
+      layer.locked = Boolean(entry.locked)
       layer.opacity =
         typeof entry.opacity === 'number' ? Math.max(0, Math.min(1, entry.opacity)) : 1
       layer.blend = entry.blend || 'source-over'
       layer.offsetX = Number(entry.offsetX) || 0
       layer.offsetY = Number(entry.offsetY) || 0
+      if (Array.isArray(entry.vectors)) {
+        layer.vectors = entry.vectors
+          .filter((v): v is VectorObject => Boolean(v && typeof v === 'object'))
+          .map((v) => normalizeVector(v))
+      }
       if (entry.data) {
         try {
           const image = await loadImage(entry.data)

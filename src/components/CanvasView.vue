@@ -3,17 +3,30 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ChunkSnapshot, PaintDocument } from '../art/document'
 import {
   CHUNK_SIZE,
+  type AppPreferences,
+  type GradientType,
   type Layer,
   type LayerPatch,
   type Point,
   type Rect,
   type RemoteCursor,
   type RemoteStroke,
+  type RemoteView,
   type SelectionMode,
   type ShapeKind,
+  type SymmetryMode,
   type ToolId,
+  type VectorObject,
 } from '../art/types'
 import { pressureRadius } from '../art/brush'
+import { TOOL_LABELS } from '../art/types'
+import {
+  cloneVector,
+  cloneVectors,
+  drawVectorLayer,
+  hitVectorObject,
+  newVectorId,
+} from '../art/vector'
 import {
   clamp,
   hexToRgb,
@@ -38,6 +51,10 @@ const props = defineProps<{
   shapeKind: ShapeKind
   fillTolerance: number
   remoteCursors: RemoteCursor[]
+  remoteViews: RemoteView[]
+  preferences: AppPreferences
+  symmetry: SymmetryMode
+  gradientType: GradientType
 }>()
 
 const emit = defineEmits<{
@@ -50,6 +67,8 @@ const emit = defineEmits<{
   'layer-offset': [index: number, x: number, y: number]
   'selection-change': [hasSelection: boolean]
   'snapshot-needed': []
+  'view-state': [points: Point[]]
+  'request-tool': [tool: ToolId]
   changed: []
 }>()
 
@@ -144,6 +163,30 @@ let shape: ShapeSession | null = null
 let panLast: Point = { x: 0, y: 0 }
 let pendingStamps: { x: number; y: number; r: number }[] = []
 
+interface VectorTransformSession {
+  layer: Layer
+  obj: VectorObject
+  before: VectorObject[]
+  kind: TransformKind
+  handle: string
+  startLocal: Point
+  startObj: VectorObject
+  startPointerAngle: number
+  moved: boolean
+}
+
+interface PenPathSession {
+  layer: Layer
+  points: Point[]
+  current: Point
+}
+
+interface GradientSession {
+  layer: Layer
+  start: Point
+  current: Point
+}
+
 let selectionPath: Point[] | null = null
 let floating: Floating | null = null
 let transformSession: TransformSession | null = null
@@ -151,6 +194,13 @@ let createSession: CreateSession | null = null
 let polygonPoints: Point[] = []
 let polygonCursor: Point | null = null
 let clipboard: { canvas: HTMLCanvasElement } | null = null
+let vectorClipboard: VectorObject | null = null
+let vectorSelection: { layer: Layer; id: string } | null = null
+let vectorTransform: VectorTransformSession | null = null
+let penPath: PenPathSession | null = null
+let gradient: GradientSession | null = null
+let viewTimer = 0
+let viewLastSent = 0
 
 const HANDLES: { id: string; x: number; y: number }[] = [
   { id: 'nw', x: -1, y: -1 },
@@ -256,6 +306,24 @@ function visibleWorldRect(): Rect {
   return polygonBounds(corners) ?? { x: -w, y: -h, w: w * 2, h: h * 2 }
 }
 
+function emitViewState() {
+  if (!canvasRef.value) return
+  const w = lastWidth || (canvasRef.value.width / dpr)
+  const h = lastHeight || (canvasRef.value.height / dpr)
+  const corners = [screenToDoc(0, 0), screenToDoc(w, 0), screenToDoc(w, h), screenToDoc(0, h)]
+  emit('view-state', corners)
+}
+
+function scheduleViewState() {
+  if (viewTimer) return
+  const wait = Math.max(0, 90 - (performance.now() - viewLastSent))
+  viewTimer = window.setTimeout(() => {
+    viewTimer = 0
+    viewLastSent = performance.now()
+    emitViewState()
+  }, wait)
+}
+
 function centerOn(worldX: number, worldY: number, nextZoom: number) {
   const canvas = canvasRef.value
   const w = canvas ? canvas.width / dpr : lastWidth
@@ -266,6 +334,7 @@ function centerOn(worldX: number, worldY: number, nextZoom: number) {
   const sin = Math.sin(rad())
   panX.value = w / 2 - (x * cos - y * sin)
   panY.value = h / 2 - (x * sin + y * cos)
+  scheduleViewState()
 }
 
 function setZoomAt(nextZoom: number, anchor: Point) {
@@ -278,6 +347,7 @@ function setZoomAt(nextZoom: number, anchor: Point) {
   panX.value = anchor.x - (x * cos - y * sin)
   panY.value = anchor.y - (x * sin + y * cos)
   emit('update:zoom', zoom.value)
+  scheduleViewState()
   requestRender()
 }
 
@@ -291,6 +361,7 @@ function setRotationAt(nextDeg: number, anchor: Point) {
   panX.value = anchor.x - (x * cos - y * sin)
   panY.value = anchor.y - (x * sin + y * cos)
   emit('update:rotation', rotationDeg.value)
+  scheduleViewState()
   requestRender()
 }
 
@@ -472,6 +543,31 @@ function drawShape(
       target.fill()
       break
     }
+    case 'diamond': {
+      target.beginPath()
+      target.moveTo(minX + w / 2, minY)
+      target.lineTo(maxX, minY + h / 2)
+      target.lineTo(minX + w / 2, maxY)
+      target.lineTo(minX, minY + h / 2)
+      target.closePath()
+      target.fill()
+      break
+    }
+    case 'pentagon': {
+      target.beginPath()
+      const cx = minX + w / 2
+      const cy = minY + h / 2
+      for (let i = 0; i < 5; i += 1) {
+        const ang = -Math.PI / 2 + (i * Math.PI * 2) / 5
+        const px = cx + Math.cos(ang) * (w / 2)
+        const py = cy + Math.sin(ang) * (h / 2)
+        if (i === 0) target.moveTo(px, py)
+        else target.lineTo(px, py)
+      }
+      target.closePath()
+      target.fill()
+      break
+    }
     default:
       break
   }
@@ -582,7 +678,384 @@ function hitHandle(pos: Point): string | null {
 }
 
 function hasSelection() {
-  return Boolean(selectionPath || floating || polygonPoints.length > 0)
+  return Boolean(selectionPath || floating || polygonPoints.length > 0 || vectorSelection)
+}
+
+function selectedVector(): VectorObject | null {
+  if (!vectorSelection) return null
+  const sel = vectorSelection
+  if (props.doc.layers.indexOf(sel.layer) < 0) {
+    vectorSelection = null
+    return null
+  }
+  return sel.layer.vectors.find((obj) => obj.id === sel.id) ?? null
+}
+
+function clearVectorSelection() {
+  if (vectorSelection) {
+    vectorSelection = null
+    notifySelection()
+  }
+}
+
+function vectorWorldBox(layer: Layer, obj: VectorObject) {
+  return {
+    cx: obj.x + obj.w / 2 + layer.offsetX,
+    cy: obj.y + obj.h / 2 + layer.offsetY,
+    w: obj.w,
+    h: obj.h,
+    rotation: obj.rotation,
+  }
+}
+
+function vectorHandleWorld(layer: Layer, obj: VectorObject, hx: number, hy: number): Point {
+  const box = vectorWorldBox(layer, obj)
+  return transformLocal({ x: box.cx, y: box.cy }, box.rotation, 1, 1, (hx * box.w) / 2, (hy * box.h) / 2)
+}
+
+function vectorRotationHandleScreen(layer: Layer, obj: VectorObject): Point {
+  const box = vectorWorldBox(layer, obj)
+  const top = vectorHandleWorld(layer, obj, 0, -1)
+  const screen = worldToScreen(top.x, top.y)
+  const cos = Math.cos(box.rotation)
+  const sin = Math.sin(box.rotation)
+  return { x: screen.x + sin * 28, y: screen.y - cos * 28 }
+}
+
+function hitVectorHandle(pos: Point): string | null {
+  const sel = vectorSelection
+  const obj = selectedVector()
+  if (!sel || !obj) return null
+  const rot = vectorRotationHandleScreen(sel.layer, obj)
+  if (Math.hypot(pos.x - rot.x, pos.y - rot.y) <= 10) return 'rotate'
+  for (const handle of HANDLES) {
+    const world = vectorHandleWorld(sel.layer, obj, handle.x, handle.y)
+    const screen = worldToScreen(world.x, world.y)
+    if (Math.abs(pos.x - screen.x) <= 7 && Math.abs(pos.y - screen.y) <= 7) {
+      return handle.id
+    }
+  }
+  return null
+}
+
+function beginVectorTransform(
+  layer: Layer,
+  obj: VectorObject,
+  kind: TransformKind,
+  handle: string,
+  world: Point,
+  e: PointerEvent
+) {
+  const center = { x: obj.x + obj.w / 2 + layer.offsetX, y: obj.y + obj.h / 2 + layer.offsetY }
+  vectorTransform = {
+    layer,
+    obj,
+    before: cloneVectors(layer.vectors),
+    kind,
+    handle,
+    startLocal: { x: world.x - layer.offsetX, y: world.y - layer.offsetY },
+    startObj: cloneVector(obj),
+    startPointerAngle: Math.atan2(world.y - center.y, world.x - center.x),
+    moved: false,
+  }
+  canvasRef.value?.setPointerCapture(e.pointerId)
+}
+
+function updateVectorTransform(world: Point, e: PointerEvent) {
+  const session = vectorTransform
+  if (!session) return
+  const obj = session.obj
+  const start = session.startObj
+  const local = { x: world.x - session.layer.offsetX, y: world.y - session.layer.offsetY }
+  const shift = e.shiftKey
+  if (session.kind === 'move') {
+    let dx = local.x - session.startLocal.x
+    let dy = local.y - session.startLocal.y
+    if (shift) {
+      if (Math.abs(dx) > Math.abs(dy)) dy = 0
+      else dx = 0
+    }
+    obj.x = start.x + dx
+    obj.y = start.y + dy
+    session.moved = true
+    return
+  }
+  const cx = start.x + start.w / 2
+  const cy = start.y + start.h / 2
+  if (session.kind === 'rotate') {
+    const angle = Math.atan2(local.y - cy, local.x - cx)
+    let next = start.rotation + (angle - session.startPointerAngle)
+    if (shift) {
+      const step = Math.PI / 12
+      next = Math.round(next / step) * step
+    }
+    obj.rotation = next
+    session.moved = true
+    return
+  }
+  const signX = session.handle.includes('e') ? 1 : session.handle.includes('w') ? -1 : 0
+  const signY = session.handle.includes('s') ? 1 : session.handle.includes('n') ? -1 : 0
+  const cos = Math.cos(start.rotation)
+  const sin = Math.sin(start.rotation)
+  const dx = local.x - cx
+  const dy = local.y - cy
+  const lx = dx * cos + dy * sin
+  const ly = -dx * sin + dy * cos
+  let newW = signX !== 0 ? Math.max(4, Math.abs(lx * 2)) : start.w
+  let newH = signY !== 0 ? Math.max(4, Math.abs(ly * 2)) : start.h
+  if (shift && signX !== 0 && signY !== 0) {
+    const ratio = Math.max(newW / start.w, newH / start.h)
+    newW = start.w * ratio
+    newH = start.h * ratio
+  }
+  const a0x = signX !== 0 ? (-signX * start.w) / 2 : 0
+  const a0y = signY !== 0 ? (-signY * start.h) / 2 : 0
+  const anchorWorld = {
+    x: cx + a0x * cos - a0y * sin,
+    y: cy + a0x * sin + a0y * cos,
+  }
+  const nx = signX !== 0 ? (-signX * newW) / 2 : 0
+  const ny = signY !== 0 ? (-signY * newH) / 2 : 0
+  const newCx = anchorWorld.x - (nx * cos - ny * sin)
+  const newCy = anchorWorld.y - (nx * sin + ny * cos)
+  obj.w = newW
+  obj.h = newH
+  obj.x = newCx - newW / 2
+  obj.y = newCy - newH / 2
+  session.moved = true
+}
+
+function commitVectorTransform() {
+  const session = vectorTransform
+  vectorTransform = null
+  if (!session) return
+  if (session.moved) {
+    const label = session.kind === 'move' ? '移動' : session.kind === 'rotate' ? '回転' : '変形'
+    props.doc.commitVectors(session.layer, session.before, label)
+    emit('snapshot-needed')
+    emit('changed')
+  }
+  requestRender()
+}
+
+function handleVectorSelectPointerDown(pos: Point, world: Point, e: PointerEvent) {
+  const doc = props.doc
+  const layer = doc.activeLayer
+  if (!layer || layer.kind !== 'vector') return
+  const obj = selectedVector()
+  if (obj) {
+    const handle = hitVectorHandle(pos)
+    if (handle) {
+      beginVectorTransform(layer, obj, handle === 'rotate' ? 'rotate' : 'resize', handle, world, e)
+      return
+    }
+  }
+  if (layer.locked) return
+  const local = { x: world.x - layer.offsetX, y: world.y - layer.offsetY }
+  const hit = hitVectorObject(layer.vectors, local.x, local.y)
+  if (hit) {
+    vectorSelection = { layer, id: hit.id }
+    notifySelection()
+    beginVectorTransform(layer, hit, 'move', 'move', world, e)
+    requestRender()
+    return
+  }
+  clearVectorSelection()
+  requestRender()
+}
+
+function liftWholeLayer(): boolean {
+  if (floating) return true
+  const doc = props.doc
+  const layer = doc.activeLayer
+  if (!layer || layer.kind === 'vector' || layer.locked) return false
+  const localBounds = doc.layerLocalBounds(layer)
+  if (!localBounds) return false
+  const raw: Rect = {
+    x: Math.floor(localBounds.x),
+    y: Math.floor(localBounds.y),
+    w: Math.ceil(localBounds.x + localBounds.w) - Math.floor(localBounds.x),
+    h: Math.ceil(localBounds.y + localBounds.h) - Math.floor(localBounds.y),
+  }
+  const bbox = doc.clampLocalRect(raw)
+  if (!bbox) return false
+  const read = doc.readLocalRegion(layer, bbox)
+  const liftSnapshot = new ChunkSnapshot(layer)
+  liftSnapshot.captureAll()
+  layer.chunks.clear()
+  doc.invalidate(layer)
+  const center = {
+    x: bbox.x + bbox.w / 2 + layer.offsetX,
+    y: bbox.y + bbox.h / 2 + layer.offsetY,
+  }
+  const path: Point[] = [
+    { x: center.x - bbox.w / 2, y: center.y - bbox.h / 2 },
+    { x: center.x + bbox.w / 2, y: center.y - bbox.h / 2 },
+    { x: center.x + bbox.w / 2, y: center.y + bbox.h / 2 },
+    { x: center.x - bbox.w / 2, y: center.y + bbox.h / 2 },
+  ]
+  floating = {
+    layer,
+    canvas: read.canvas,
+    w: bbox.w,
+    h: bbox.h,
+    cx: center.x,
+    cy: center.y,
+    rotation: 0,
+    scaleX: 1,
+    scaleY: 1,
+    path,
+    originalCenter: center,
+    originRect: raw,
+    liftSnapshot,
+  }
+  selectionPath = path.slice()
+  notifySelection()
+  return true
+}
+
+function handleMovePointerDown(e: PointerEvent, pos: Point, world: Point) {
+  const doc = props.doc
+  const layer = doc.activeLayer
+  if (!layer) return
+  if (layer.kind === 'vector') {
+    handleVectorSelectPointerDown(pos, world, e)
+    return
+  }
+  if (layer.locked) return
+  if (floating) {
+    const handle = hitHandle(pos)
+    if (handle) {
+      beginTransform(handle === 'rotate' ? 'rotate' : 'resize', handle, world, e)
+      return
+    }
+    if (pointInSelection(world)) {
+      beginTransform('move', 'move', world, e)
+      return
+    }
+    commitFloating()
+  }
+  if (selectionPath && pointInSelection(world)) {
+    if (liftSelection()) beginTransform('move', 'move', world, e)
+    requestRender()
+    return
+  }
+  if (liftWholeLayer()) {
+    beginTransform('move', 'move', world, e)
+  }
+  requestRender()
+}
+
+function finishPenPath() {
+  const session = penPath
+  penPath = null
+  if (!session) return
+  const layer = session.layer
+  if (layer.kind !== 'vector' || session.points.length < 2) {
+    requestRender()
+    return
+  }
+  const bounds = polygonBounds(session.points)
+  if (!bounds) {
+    requestRender()
+    return
+  }
+  const w = Math.max(1, bounds.w)
+  const h = Math.max(1, bounds.h)
+  const obj: VectorObject = {
+    id: newVectorId(),
+    kind: 'path',
+    x: bounds.x,
+    y: bounds.y,
+    w,
+    h,
+    rotation: 0,
+    flipX: false,
+    flipY: false,
+    stroke: props.color,
+    fill: null,
+    strokeWidth: Math.max(1, props.brushSize * 0.35),
+    opacity: props.opacity,
+    closed: false,
+    points: session.points.map((p) => ({ x: (p.x - bounds.x) / w, y: (p.y - bounds.y) / h })),
+  }
+  const before = cloneVectors(layer.vectors)
+  layer.vectors.push(obj)
+  props.doc.commitVectors(layer, before, 'ベジェパス')
+  emit('snapshot-needed')
+  emit('changed')
+  requestRender()
+}
+
+function stampTargets(x: number, y: number): Point[] {
+  const out: Point[] = [{ x, y }]
+  if (props.symmetry === 'none') return out
+  const doc = props.doc
+  const cx = doc.mode === 'finite' ? doc.width / 2 : 0
+  const cy = doc.mode === 'finite' ? doc.height / 2 : 0
+  const add = (mx: number, my: number) => {
+    if (!out.some((p) => Math.abs(p.x - mx) < 0.01 && Math.abs(p.y - my) < 0.01)) {
+      out.push({ x: mx, y: my })
+    }
+  }
+  if (props.symmetry === 'horizontal' || props.symmetry === 'both') add(2 * cx - x, y)
+  if (props.symmetry === 'vertical' || props.symmetry === 'both') add(x, 2 * cy - y)
+  if (props.symmetry === 'both') add(2 * cx - x, 2 * cy - y)
+  return out
+}
+
+function applyGradient(start: Point, end: Point) {
+  const doc = props.doc
+  const layer = doc.activeLayer
+  if (!layer || layer.kind !== 'raster' || layer.locked) return
+  const sx = start.x - layer.offsetX
+  const sy = start.y - layer.offsetY
+  const ex = end.x - layer.offsetX
+  const ey = end.y - layer.offsetY
+  if (Math.hypot(ex - sx, ey - sy) < 2 / zoom.value) return
+  let rect: Rect
+  if (doc.mode === 'finite') {
+    rect = { x: 0, y: 0, w: doc.width, h: doc.height }
+  } else {
+    const view = visibleWorldRect()
+    const lb = doc.layerLocalBounds(layer)
+    const base: Rect = {
+      x: view.x - layer.offsetX,
+      y: view.y - layer.offsetY,
+      w: view.w,
+      h: view.h,
+    }
+    rect = lb ? unionRect(base, lb) : base
+    const radius = Math.hypot(ex - sx, ey - sy)
+    rect = {
+      x: Math.floor(rect.x - radius),
+      y: Math.floor(rect.y - radius),
+      w: Math.ceil(rect.w + radius * 2),
+      h: Math.ceil(rect.h + radius * 2),
+    }
+  }
+  const clamped = doc.clampLocalRect(rect)
+  if (!clamped) return
+  const rgb = hexToRgb(props.color)
+  const snapshot = new ChunkSnapshot(layer)
+  doc.drawOnLayer(layer, clamped, snapshot, (target) => {
+    target.globalCompositeOperation = 'source-over'
+    let style: CanvasGradient
+    if (props.gradientType === 'radial') {
+      const radius = Math.max(1, Math.hypot(ex - sx, ey - sy))
+      style = target.createRadialGradient(sx, sy, 0, sx, sy, radius)
+    } else {
+      style = target.createLinearGradient(sx, sy, ex, ey)
+    }
+    style.addColorStop(0, `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${props.opacity})`)
+    style.addColorStop(1, `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0)`)
+    target.fillStyle = style
+    target.fillRect(clamped.x, clamped.y, clamped.w, clamped.h)
+  })
+  doc.commitSnapshot(layer, snapshot, 'グラデーション')
+  emitPatchOrSnapshot(layer, clamped)
+  emit('changed')
+  requestRender()
 }
 
 function notifySelection() {
@@ -594,9 +1067,26 @@ function clearSelectionState() {
   floating = null
   transformSession = null
   createSession = null
+  vectorSelection = null
+  vectorTransform = null
+  penPath = null
+  gradient = null
   polygonPoints = []
   polygonCursor = null
   notifySelection()
+}
+
+function editSelectedVector(fn: (layer: Layer, obj: VectorObject) => void, label: string): boolean {
+  const sel = vectorSelection
+  const obj = selectedVector()
+  if (!sel || !obj || sel.layer.locked) return false
+  const before = cloneVectors(sel.layer.vectors)
+  fn(sel.layer, obj)
+  props.doc.commitVectors(sel.layer, before, label)
+  emit('snapshot-needed')
+  emit('changed')
+  requestRender()
+  return true
 }
 
 function makeMask(pathLocal: Point[], bbox: Rect): HTMLCanvasElement {
@@ -810,6 +1300,16 @@ function clearSelectionOnly() {
 }
 
 function deleteSelection() {
+  if (vectorSelection) {
+    editSelectedVector((layer, obj) => {
+      const index = layer.vectors.findIndex((item) => item.id === obj.id)
+      if (index >= 0) layer.vectors.splice(index, 1)
+    }, 'ベクターを削除')
+    vectorSelection = null
+    notifySelection()
+    requestRender()
+    return
+  }
   if (floating) {
     const f = floating
     if (f.liftSnapshot && !f.liftSnapshot.empty) {
@@ -857,6 +1357,11 @@ function deleteSelection() {
 
 function copySelection() {
   const doc = props.doc
+  if (vectorSelection) {
+    const obj = selectedVector()
+    if (obj) vectorClipboard = cloneVector(obj)
+    return
+  }
   if (floating) {
     const f = floating
     const cos = Math.abs(Math.cos(f.rotation))
@@ -904,13 +1409,32 @@ function cutSelection() {
 }
 
 function pasteClipboard() {
+  const doc = props.doc
+  const activeLayer = doc.activeLayer
+  if (vectorClipboard && activeLayer && activeLayer.kind === 'vector') {
+    if (activeLayer.locked) return
+    const copy = cloneVector(vectorClipboard)
+    copy.id = newVectorId()
+    copy.x += 24
+    copy.y += 24
+    vectorClipboard.x += 24
+    vectorClipboard.y += 24
+    const before = cloneVectors(activeLayer.vectors)
+    activeLayer.vectors.push(copy)
+    doc.commitVectors(activeLayer, before, '貼り付け')
+    vectorSelection = { layer: activeLayer, id: copy.id }
+    notifySelection()
+    emit('snapshot-needed')
+    emit('changed')
+    requestRender()
+    return
+  }
   if (!clipboard) return
   if (floating) {
     commitFloating()
   } else if (selectionPath) {
     clearSelectionOnly()
   }
-  const doc = props.doc
   const layer = doc.activeLayer
   if (!layer) return
   const canvas = clipboard.canvas
@@ -957,6 +1481,7 @@ function selectAll() {
   const doc = props.doc
   const layer = doc.activeLayer
   if (!layer) return
+  if (layer.kind === 'vector') return
   let rect: Rect
   if (doc.mode === 'finite') {
     rect = { x: 0, y: 0, w: doc.width, h: doc.height }
@@ -976,7 +1501,10 @@ function selectAll() {
 }
 
 function deselect() {
-  if (floating) {
+  if (vectorSelection) {
+    clearVectorSelection()
+    requestRender()
+  } else if (floating) {
     commitFloating()
   } else if (selectionPath) {
     clearSelectionOnly()
@@ -989,6 +1517,12 @@ function deselect() {
 }
 
 function rotateSelection(deg: number) {
+  if (vectorSelection) {
+    editSelectedVector((_layer, obj) => {
+      obj.rotation += (deg * Math.PI) / 180
+    }, '回転')
+    return
+  }
   if (!floating) {
     if (!selectionPath) return
     if (!liftSelection()) return
@@ -1000,6 +1534,13 @@ function rotateSelection(deg: number) {
 }
 
 function flipSelection(axis: 'horizontal' | 'vertical') {
+  if (vectorSelection) {
+    editSelectedVector((_layer, obj) => {
+      if (axis === 'horizontal') obj.flipX = !obj.flipX
+      else obj.flipY = !obj.flipY
+    }, '反転')
+    return
+  }
   if (!floating) {
     if (!selectionPath) return
     if (!liftSelection()) return
@@ -1110,18 +1651,20 @@ function stampAt(x: number, y: number, pressure: number) {
   const s = stroke
   if (!s) return
   const radius = pressureRadius(props.brushSize, pressure)
-  props.doc.paintStamp(
-    s.layer,
-    x,
-    y,
-    radius,
-    props.color,
-    props.hardness,
-    props.flow * props.opacity,
-    props.tool === 'eraser',
-    s.snapshot
-  )
-  pendingStamps.push({ x, y, r: radius })
+  for (const point of stampTargets(x, y)) {
+    props.doc.paintStamp(
+      s.layer,
+      point.x,
+      point.y,
+      radius,
+      props.color,
+      props.hardness,
+      props.flow * props.opacity,
+      props.tool === 'eraser',
+      s.snapshot
+    )
+    pendingStamps.push({ x: point.x, y: point.y, r: radius })
+  }
 }
 
 function flushStrokeSegment() {
@@ -1286,7 +1829,16 @@ function startPointer(e: PointerEvent) {
     return
   }
 
+  if (e.button === 2) {
+    if (props.preferences.quickSwap && (props.tool === 'brush' || props.tool === 'eraser')) {
+      emit('request-tool', props.tool === 'eraser' ? 'brush' : 'eraser')
+    }
+    return
+  }
+
   if (e.button !== 0) return
+
+  const active = props.doc.activeLayer
 
   if (props.tool === 'text') {
     e.preventDefault()
@@ -1301,20 +1853,43 @@ function startPointer(e: PointerEvent) {
   canvasRef.value?.setPointerCapture(e.pointerId)
 
   if (props.tool === 'brush' || props.tool === 'eraser') {
+    if (!active || active.kind !== 'raster' || active.locked) return
     beginStroke(e)
     return
   }
 
-  if (props.tool === 'shape') {
+  if (props.tool === 'pen') {
+    if (!active) return
+    if (active.kind !== 'vector') {
+      props.doc.addLayer('vector')
+      emit('changed')
+    }
     const layer = props.doc.activeLayer
-    if (!layer) return
+    if (!layer || layer.locked) return
+    const local = { x: world.x - layer.offsetX, y: world.y - layer.offsetY }
+    penPath = { layer, points: [local], current: local }
+    requestRender()
+    return
+  }
+
+  if (props.tool === 'shape') {
+    if (!active || active.locked) return
+    const layer = active
     const local = { x: world.x - layer.offsetX, y: world.y - layer.offsetY }
     shape = { layer, start: local, current: local, shift: e.shiftKey }
     requestRender()
     return
   }
 
+  if (props.tool === 'gradient') {
+    if (!active || active.kind !== 'raster' || active.locked) return
+    gradient = { layer: active, start: world, current: world }
+    requestRender()
+    return
+  }
+
   if (props.tool === 'bucket') {
+    if (!active || active.kind !== 'raster' || active.locked) return
     fillAt(world)
     return
   }
@@ -1325,20 +1900,16 @@ function startPointer(e: PointerEvent) {
   }
 
   if (props.tool === 'move') {
-    const layer = props.doc.activeLayer
-    if (!layer) return
-    move = {
-      layer,
-      start: world,
-      startOffsetX: layer.offsetX,
-      startOffsetY: layer.offsetY,
-      moved: false,
-    }
+    handleMovePointerDown(e, pos, world)
     return
   }
 
   if (props.tool === 'select') {
-    handleSelectPointerDown(e, pos, world)
+    if (active && active.kind === 'vector') {
+      handleVectorSelectPointerDown(pos, world, e)
+    } else {
+      handleSelectPointerDown(e, pos, world)
+    }
   }
 }
 
@@ -1422,12 +1993,36 @@ function movePointer(e: PointerEvent) {
     panX.value += pos.x - panLast.x
     panY.value += pos.y - panLast.y
     panLast = pos
+    scheduleViewState()
     requestRender()
     return
   }
 
   if (stroke) {
     handleStrokeMove(world.x, world.y, pressureOf(e))
+    return
+  }
+
+  if (vectorTransform) {
+    updateVectorTransform(world, e)
+    requestRender()
+    return
+  }
+
+  if (penPath) {
+    const local = { x: world.x - penPath.layer.offsetX, y: world.y - penPath.layer.offsetY }
+    penPath.current = local
+    const last = penPath.points[penPath.points.length - 1]
+    if (Math.hypot(local.x - last.x, local.y - last.y) > 3 / zoom.value) {
+      penPath.points.push(local)
+    }
+    requestRender()
+    return
+  }
+
+  if (gradient) {
+    gradient.current = world
+    requestRender()
     return
   }
 
@@ -1456,12 +2051,15 @@ function movePointer(e: PointerEvent) {
     pickAt(world)
   }
 
-  if (props.tool === 'select') {
+  if (props.tool === 'select' || props.tool === 'move') {
     if (transformSession) {
       updateTransform(world, e)
       requestRender()
       return
     }
+  }
+
+  if (props.tool === 'select') {
     if (createSession) {
       if (createSession.mode === 'rectangle') {
         createSession.current = world
@@ -1513,6 +2111,59 @@ function finishShape() {
     h: Math.ceil(Math.abs(y1 - y0) + pad * 2),
   }
   if (Math.hypot(x1 - x0, y1 - y0) < 1 / zoom.value) {
+    requestRender()
+    return
+  }
+  if (layer.kind === 'vector') {
+    let ex = x1
+    let ey = y1
+    if (s.shift) {
+      const dx = x1 - x0
+      const dy = y1 - y0
+      if (props.shapeKind === 'line' || props.shapeKind === 'arrow') {
+        const len = Math.hypot(dx, dy)
+        const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4)
+        ex = x0 + Math.cos(a) * len
+        ey = y0 + Math.sin(a) * len
+      } else {
+        const m = Math.max(Math.abs(dx), Math.abs(dy))
+        ex = x0 + (dx < 0 ? -m : m)
+        ey = y0 + (dy < 0 ? -m : m)
+      }
+    }
+    const rx = Math.min(x0, ex)
+    const ry = Math.min(y0, ey)
+    const w = Math.max(1, Math.abs(ex - x0))
+    const h = Math.max(1, Math.abs(ey - y0))
+    const isLine = props.shapeKind === 'line' || props.shapeKind === 'arrow'
+    const obj: VectorObject = {
+      id: newVectorId(),
+      kind: props.shapeKind,
+      x: rx,
+      y: ry,
+      w,
+      h,
+      rotation: 0,
+      flipX: false,
+      flipY: false,
+      stroke: props.color,
+      fill: isLine ? null : props.color,
+      strokeWidth: isLine ? Math.max(1, props.brushSize) : 0,
+      opacity: props.opacity,
+      points: isLine
+        ? [
+            { x: (x0 - rx) / w, y: (y0 - ry) / h },
+            { x: (ex - rx) / w, y: (ey - ry) / h },
+          ]
+        : undefined,
+    }
+    const before = cloneVectors(layer.vectors)
+    layer.vectors.push(obj)
+    doc.commitVectors(layer, before, '図形')
+    vectorSelection = { layer, id: obj.id }
+    notifySelection()
+    emit('snapshot-needed')
+    emit('changed')
     requestRender()
     return
   }
@@ -1589,6 +2240,17 @@ function endPointer(e: PointerEvent) {
   if (shape) {
     finishShape()
   }
+  if (penPath) {
+    finishPenPath()
+  }
+  if (vectorTransform) {
+    commitVectorTransform()
+  }
+  if (gradient) {
+    const g = gradient
+    gradient = null
+    applyGradient(g.start, g.current)
+  }
   if (move) {
     props.doc.commitOffset(
       move.layer,
@@ -1611,6 +2273,11 @@ function endPointer(e: PointerEvent) {
       }
       finalizeCreateSession()
     }
+    if (transformSession) {
+      transformSession = null
+      commitFloating()
+    }
+  } else if (props.tool === 'move') {
     if (transformSession) {
       transformSession = null
       commitFloating()
@@ -1657,7 +2324,7 @@ function onWheel(e: WheelEvent) {
 
 function startText(world: Point) {
   const layer = props.doc.activeLayer
-  if (!layer) return
+  if (!layer || layer.locked) return
   textAnchor.value = world
   textValue.value = ''
   textEditing.value = true
@@ -1702,6 +2369,34 @@ function commitText() {
   const lineH = px * 1.3
   const localX = anchor.x - layer.offsetX
   const localY = anchor.y - layer.offsetY
+  if (layer.kind === 'vector') {
+    const obj: VectorObject = {
+      id: newVectorId(),
+      kind: 'text',
+      x: localX,
+      y: localY,
+      w: Math.max(1, maxW),
+      h: Math.max(1, lines.length * lineH),
+      rotation: 0,
+      flipX: false,
+      flipY: false,
+      stroke: props.color,
+      fill: props.color,
+      strokeWidth: 0,
+      opacity: props.opacity,
+      text,
+      fontSize: px,
+    }
+    const before = cloneVectors(layer.vectors)
+    layer.vectors.push(obj)
+    doc.commitVectors(layer, before, 'テキスト')
+    vectorSelection = { layer, id: obj.id }
+    notifySelection()
+    emit('snapshot-needed')
+    emit('changed')
+    requestRender()
+    return
+  }
   const raw: Rect = {
     x: Math.floor(localX - 4),
     y: Math.floor(localY - 4),
@@ -1769,30 +2464,258 @@ const textBoxStyle = computed(() => {
   }
 })
 
+function drawRemoteViews(w: number, h: number) {
+  if (!ctx || !props.preferences.showRemoteViews) return
+  void w
+  void h
+  for (const view of props.remoteViews) {
+    if (!view.points || view.points.length < 3) continue
+    const pts = view.points.map((pt) => worldToScreen(pt.x, pt.y))
+    const rgb = hexToRgb(view.color)
+    ctx.save()
+    ctx.beginPath()
+    ctx.moveTo(pts[0].x, pts[0].y)
+    for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i].x, pts[i].y)
+    ctx.closePath()
+    ctx.fillStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.06)`
+    ctx.fill()
+    ctx.setLineDash([7, 5])
+    ctx.lineWidth = 1.5
+    ctx.strokeStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.8)`
+    ctx.stroke()
+    ctx.setLineDash([])
+    ctx.font = '11px system-ui, sans-serif'
+    const label = `${view.name} の表示範囲`
+    const tw = ctx.measureText(label).width + 12
+    const minX = Math.min(...pts.map((p) => p.x))
+    const minY = Math.min(...pts.map((p) => p.y))
+    const lx = clamp(minX + 4, 4, Math.max(4, lastWidth - tw - 4))
+    const ly = clamp(minY + 4, 4, Math.max(4, lastHeight - 22))
+    ctx.fillStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.85)`
+    ctx.beginPath()
+    ctx.roundRect(lx, ly, tw, 18, 4)
+    ctx.fill()
+    ctx.fillStyle = '#ffffff'
+    ctx.fillText(label, lx + 6, ly + 13)
+    ctx.restore()
+  }
+}
+
+function drawRemoteCursorMarker(
+  target: CanvasRenderingContext2D,
+  p: Point,
+  remote: RemoteCursor,
+  r: number
+) {
+  const tool = remote.tool
+  target.save()
+  target.lineWidth = 1.8
+  target.strokeStyle = remote.color
+  target.fillStyle = remote.color
+  target.globalAlpha = 0.9
+  if (tool === 'brush') {
+    target.beginPath()
+    target.arc(p.x, p.y, r, 0, Math.PI * 2)
+    target.globalAlpha = 0.18
+    target.fill()
+    target.globalAlpha = 0.9
+    target.stroke()
+    target.beginPath()
+    target.arc(p.x, p.y, 1.8, 0, Math.PI * 2)
+    target.fill()
+  } else if (tool === 'pen') {
+    target.beginPath()
+    target.moveTo(p.x, p.y - r)
+    target.lineTo(p.x + r * 0.8, p.y)
+    target.lineTo(p.x, p.y + r)
+    target.lineTo(p.x - r * 0.8, p.y)
+    target.closePath()
+    target.globalAlpha = 0.16
+    target.fill()
+    target.globalAlpha = 0.9
+    target.stroke()
+  } else if (tool === 'eraser') {
+    target.setLineDash([4, 3])
+    target.beginPath()
+    target.arc(p.x, p.y, r, 0, Math.PI * 2)
+    target.stroke()
+    target.setLineDash([])
+    const s = Math.min(4, r * 0.4)
+    target.beginPath()
+    target.moveTo(p.x - s, p.y - s)
+    target.lineTo(p.x + s, p.y + s)
+    target.moveTo(p.x + s, p.y - s)
+    target.lineTo(p.x - s, p.y + s)
+    target.stroke()
+  } else if (tool === 'bucket') {
+    const s = Math.max(6, Math.min(r, 20))
+    target.beginPath()
+    target.moveTo(p.x, p.y - s)
+    target.lineTo(p.x + s * 0.8, p.y + s * 0.6)
+    target.lineTo(p.x - s * 0.8, p.y + s * 0.6)
+    target.closePath()
+    target.globalAlpha = 0.16
+    target.fill()
+    target.globalAlpha = 0.9
+    target.stroke()
+  } else if (tool === 'gradient') {
+    const s = Math.max(6, Math.min(r, 20))
+    target.beginPath()
+    target.rect(p.x - s * 0.7, p.y - s * 0.7, s * 1.4, s * 1.4)
+    target.stroke()
+    target.beginPath()
+    target.moveTo(p.x - s * 0.7, p.y + s * 0.7)
+    target.lineTo(p.x + s * 0.7, p.y - s * 0.7)
+    target.stroke()
+  } else if (tool === 'shape') {
+    const s = Math.max(5, Math.min(r, 18))
+    target.beginPath()
+    target.rect(p.x - s, p.y - s, s * 2, s * 2)
+    target.globalAlpha = 0.12
+    target.fill()
+    target.globalAlpha = 0.9
+    target.stroke()
+  } else if (tool === 'text') {
+    const size = Math.max(14, Math.min(r * 1.4, 34))
+    target.font = `bold ${size}px system-ui, sans-serif`
+    target.textBaseline = 'middle'
+    target.fillText('T', p.x - size * 0.3, p.y)
+    target.strokeRect(p.x - size * 0.5, p.y - size * 0.6, size, size * 1.2)
+  } else if (tool === 'select' || tool === 'move') {
+    const s = Math.max(6, Math.min(r, 18))
+    if (tool === 'select') {
+      target.setLineDash([4, 3])
+      target.strokeRect(p.x - s, p.y - s, s * 2, s * 2)
+      target.setLineDash([])
+    } else {
+      target.beginPath()
+      target.moveTo(p.x - s, p.y)
+      target.lineTo(p.x + s, p.y)
+      target.moveTo(p.x, p.y - s)
+      target.lineTo(p.x, p.y + s)
+      target.moveTo(p.x - s, p.y)
+      target.lineTo(p.x - s + 4, p.y - 4)
+      target.moveTo(p.x - s, p.y)
+      target.lineTo(p.x - s + 4, p.y + 4)
+      target.moveTo(p.x + s, p.y)
+      target.lineTo(p.x + s - 4, p.y - 4)
+      target.moveTo(p.x + s, p.y)
+      target.lineTo(p.x + s - 4, p.y + 4)
+      target.moveTo(p.x, p.y - s)
+      target.lineTo(p.x - 4, p.y - s + 4)
+      target.moveTo(p.x, p.y - s)
+      target.lineTo(p.x + 4, p.y - s + 4)
+      target.moveTo(p.x, p.y + s)
+      target.lineTo(p.x - 4, p.y + s - 4)
+      target.moveTo(p.x, p.y + s)
+      target.lineTo(p.x + 4, p.y + s - 4)
+      target.stroke()
+    }
+  } else if (tool === 'eyedropper') {
+    const s = Math.max(6, Math.min(r, 16))
+    target.beginPath()
+    target.moveTo(p.x - s, p.y)
+    target.lineTo(p.x + s, p.y)
+    target.moveTo(p.x, p.y - s)
+    target.lineTo(p.x, p.y + s)
+    target.stroke()
+  } else {
+    target.beginPath()
+    target.arc(p.x, p.y, 4.5, 0, Math.PI * 2)
+    target.globalAlpha = 1
+    target.fill()
+    target.lineWidth = 1.5
+    target.strokeStyle = 'rgba(255,255,255,0.9)'
+    target.stroke()
+  }
+  target.restore()
+}
+
 function drawRemoteCursors(w: number, h: number) {
   if (!ctx || props.remoteCursors.length === 0) return
   for (const remote of props.remoteCursors) {
     const p = worldToScreen(remote.x, remote.y)
-    if (p.x < -40 || p.y < -40 || p.x > w + 40 || p.y > h + 40) continue
+    if (p.x < -100 || p.y < -100 || p.x > w + 100 || p.y > h + 100) continue
+    const size = remote.size > 0 ? remote.size : 16
+    const maxR = Math.max(w, h) * 0.6
+    const r = clamp((size * zoom.value) / 2, 3, maxR)
+    drawRemoteCursorMarker(ctx, p, remote, r)
     ctx.save()
-    ctx.beginPath()
-    ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2)
-    ctx.fillStyle = remote.color
-    ctx.fill()
-    ctx.lineWidth = 1.5
-    ctx.strokeStyle = 'rgba(255,255,255,0.9)'
-    ctx.stroke()
     ctx.font = '11px system-ui, sans-serif'
-    const label = remote.name
+    let label = remote.name
+    if (props.preferences.showRemoteCursorInfo && remote.tool) {
+      const toolLabel = TOOL_LABELS[remote.tool] ?? remote.tool
+      label = `${remote.name} · ${toolLabel} ${Math.round(size)}px`
+    }
     const tw = ctx.measureText(label).width + 10
+    let lx = p.x + 10
+    if (lx + tw > w - 4) lx = Math.max(4, p.x - tw - 10)
+    const ly = p.y + r + 6 + 18 > h - 4 ? Math.max(4, p.y - r - 24) : p.y + r + 6
     ctx.fillStyle = remote.color
     ctx.beginPath()
-    ctx.roundRect(p.x + 8, p.y - 10, tw, 18, 4)
+    ctx.roundRect(lx, ly, tw, 18, 4)
     ctx.fill()
     ctx.fillStyle = '#0a0a0a'
-    ctx.fillText(label, p.x + 13, p.y + 3)
+    ctx.fillText(label, lx + 5, ly + 13)
     ctx.restore()
   }
+}
+
+function drawVectorSelection() {
+  if (!ctx) return
+  const sel = vectorSelection
+  const obj = selectedVector()
+  if (!sel || !obj) return
+  const layer = sel.layer
+  const box = vectorWorldBox(layer, obj)
+  const center = { x: box.cx, y: box.cy }
+  const cornerScreen = (hx: number, hy: number) => {
+    const w = transformLocal(center, box.rotation, 1, 1, (hx * box.w) / 2, (hy * box.h) / 2)
+    return worldToScreen(w.x, w.y)
+  }
+  const corners = [
+    cornerScreen(-1, -1),
+    cornerScreen(1, -1),
+    cornerScreen(1, 1),
+    cornerScreen(-1, 1),
+  ]
+  ctx.save()
+  ctx.beginPath()
+  ctx.moveTo(corners[0].x, corners[0].y)
+  for (let i = 1; i < corners.length; i += 1) ctx.lineTo(corners[i].x, corners[i].y)
+  ctx.closePath()
+  ctx.fillStyle = 'rgba(76, 141, 255, 0.08)'
+  ctx.fill()
+  ctx.setLineDash([5, 4])
+  ctx.lineWidth = 1
+  ctx.strokeStyle = '#4c8dff'
+  ctx.stroke()
+  ctx.setLineDash([])
+  const topWorld = vectorHandleWorld(layer, obj, 0, -1)
+  const topScreen = worldToScreen(topWorld.x, topWorld.y)
+  const rotScreen = vectorRotationHandleScreen(layer, obj)
+  ctx.beginPath()
+  ctx.moveTo(topScreen.x, topScreen.y)
+  ctx.lineTo(rotScreen.x, rotScreen.y)
+  ctx.strokeStyle = '#4c8dff'
+  ctx.lineWidth = 1
+  ctx.stroke()
+  ctx.beginPath()
+  ctx.arc(rotScreen.x, rotScreen.y, 5, 0, Math.PI * 2)
+  ctx.fillStyle = '#f8f8f8'
+  ctx.fill()
+  ctx.strokeStyle = '#111'
+  ctx.stroke()
+  for (const handle of HANDLES) {
+    const world = vectorHandleWorld(layer, obj, handle.x, handle.y)
+    const p = worldToScreen(world.x, world.y)
+    ctx.fillStyle = '#f8f8f8'
+    ctx.fillRect(p.x - 4, p.y - 4, 8, 8)
+    ctx.lineWidth = 1
+    ctx.strokeStyle = '#111'
+    ctx.strokeRect(p.x - 4, p.y - 4, 8, 8)
+  }
+  ctx.restore()
 }
 
 function drawSelectionOverlay(w: number, h: number) {
@@ -1986,6 +2909,12 @@ function render() {
         CHUNK_SIZE + pad * 2
       )
     }
+    if (layer.vectors.length > 0) {
+      ctx.save()
+      ctx.translate(layer.offsetX, layer.offsetY)
+      drawVectorLayer(ctx, layer)
+      ctx.restore()
+    }
   }
   ctx.globalAlpha = 1
   ctx.globalCompositeOperation = 'source-over'
@@ -2021,6 +2950,77 @@ function render() {
     )
   }
 
+  if (penPath) {
+    const session = penPath
+    ctx.save()
+    ctx.translate(session.layer.offsetX, session.layer.offsetY)
+    ctx.beginPath()
+    ctx.moveTo(session.points[0].x, session.points[0].y)
+    for (let i = 1; i < session.points.length; i += 1) {
+      ctx.lineTo(session.points[i].x, session.points[i].y)
+    }
+    ctx.lineTo(session.current.x, session.current.y)
+    ctx.lineWidth = Math.max(1, props.brushSize * 0.35)
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.strokeStyle = props.color
+    ctx.globalAlpha = props.opacity
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  if (gradient) {
+    const g = gradient
+    ctx.save()
+    const dx = g.current.x - g.start.x
+    const dy = g.current.y - g.start.y
+    const radius = Math.hypot(dx, dy)
+    ctx.setLineDash([6 / zoom.value, 4 / zoom.value])
+    ctx.lineWidth = 1.5 / zoom.value
+    ctx.strokeStyle = '#4c8dff'
+    ctx.beginPath()
+    ctx.moveTo(g.start.x, g.start.y)
+    ctx.lineTo(g.current.x, g.current.y)
+    ctx.stroke()
+    ctx.setLineDash([])
+    ctx.beginPath()
+    ctx.arc(g.start.x, g.start.y, 4 / zoom.value, 0, Math.PI * 2)
+    ctx.fillStyle = props.color
+    ctx.fill()
+    ctx.lineWidth = 1 / zoom.value
+    ctx.strokeStyle = '#ffffff'
+    ctx.stroke()
+    if (props.gradientType === 'radial') {
+      ctx.beginPath()
+      ctx.arc(g.start.x, g.start.y, Math.max(1, radius), 0, Math.PI * 2)
+      ctx.setLineDash([5 / zoom.value, 4 / zoom.value])
+      ctx.strokeStyle = '#4c8dff'
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
+
+  if (props.symmetry !== 'none') {
+    const doc = props.doc
+    const cx = doc.mode === 'finite' ? doc.width / 2 : 0
+    const cy = doc.mode === 'finite' ? doc.height / 2 : 0
+    ctx.save()
+    ctx.setLineDash([8 / zoom.value, 6 / zoom.value])
+    ctx.lineWidth = 1.2 / zoom.value
+    ctx.strokeStyle = 'rgba(76, 141, 255, 0.55)'
+    ctx.beginPath()
+    if (props.symmetry === 'horizontal' || props.symmetry === 'both') {
+      ctx.moveTo(cx, view.y - margin)
+      ctx.lineTo(cx, view.y + view.h + margin)
+    }
+    if (props.symmetry === 'vertical' || props.symmetry === 'both') {
+      ctx.moveTo(view.x - margin, cy)
+      ctx.lineTo(view.x + view.w + margin, cy)
+    }
+    ctx.stroke()
+    ctx.restore()
+  }
+
   ctx.restore()
 
   if (clipBoard) {
@@ -2042,7 +3042,9 @@ function render() {
     ctx.restore()
   }
 
+  drawRemoteViews(w, h)
   drawSelectionOverlay(w, h)
+  drawVectorSelection()
   drawRemoteCursors(w, h)
 
   if (
@@ -2090,6 +3092,7 @@ function resize() {
   canvas.style.height = `${rect.height}px`
   ctx = canvas.getContext('2d')
   checkerPattern = null
+  scheduleViewState()
   requestRender()
 }
 
@@ -2114,8 +3117,14 @@ function onSelectionKeyDown(e: KeyboardEvent) {
       return
     }
   }
-  if (props.tool !== 'select') return
+  if (props.tool !== 'select' && props.tool !== 'move') return
   if (e.key === 'Escape') {
+    if (vectorSelection) {
+      clearVectorSelection()
+      requestRender()
+      e.preventDefault()
+      return
+    }
     if (polygonPoints.length > 0) {
       polygonPoints = []
       polygonCursor = null
@@ -2197,6 +3206,9 @@ watch(
     textEditing.value = false
     textAnchor.value = null
     textValue.value = ''
+    vectorSelection = null
+    vectorTransform = null
+    vectorClipboard = null
     clearSelectionState()
     if (
       !prev ||
@@ -2214,7 +3226,7 @@ watch(
 watch(
   () => props.tool,
   (next) => {
-    if (next !== 'select') {
+    if (next !== 'select' && next !== 'move') {
       if (floating) commitFloating()
       else if (selectionPath || polygonPoints.length > 0) {
         selectionPath = null
@@ -2224,9 +3236,16 @@ watch(
       }
       createSession = null
       transformSession = null
+      vectorSelection = null
+      vectorTransform = null
+      notifySelection()
     }
     if (next !== 'shape') shape = null
     if (next !== 'text' && textEditing.value) commitText()
+    if (next !== 'pen') {
+      penPath = null
+    }
+    if (next !== 'gradient') gradient = null
     requestRender()
   }
 )
@@ -2237,6 +3256,8 @@ watch(
     if (floating && floating.layer.id !== props.doc.activeId) {
       commitFloating()
     }
+    vectorSelection = null
+    vectorTransform = null
     if (selectionPath || polygonPoints.length > 0) {
       selectionPath = null
       polygonPoints = []
@@ -2257,6 +3278,12 @@ watch(
 
 watch(
   () => props.remoteCursors,
+  () => requestRender(),
+  { deep: true }
+)
+
+watch(
+  () => [props.remoteViews, props.preferences, props.symmetry, props.gradientType],
   () => requestRender(),
   { deep: true }
 )
@@ -2285,6 +3312,7 @@ onUnmounted(() => {
   window.removeEventListener('keyup', onKeyUp)
   window.removeEventListener('keydown', onSelectionKeyDown)
   if (frame) cancelAnimationFrame(frame)
+  if (viewTimer) window.clearTimeout(viewTimer)
 })
 
 defineExpose({
@@ -2305,7 +3333,10 @@ defineExpose({
   flipSelection,
   commitSelection: () => commitFloating(),
   cancelSelection: () => {
-    if (polygonPoints.length > 0) {
+    if (vectorSelection) {
+      clearVectorSelection()
+      requestRender()
+    } else if (polygonPoints.length > 0) {
       polygonPoints = []
       polygonCursor = null
       notifySelection()
@@ -2313,6 +3344,7 @@ defineExpose({
     } else if (floating) cancelFloating()
     else if (selectionPath) clearSelectionOnly()
   },
+  hasVectorSelection: () => Boolean(selectedVector()),
 })
 </script>
 
